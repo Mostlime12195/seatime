@@ -82,6 +82,7 @@ type ui struct {
 
 	today, unchecked, now, problem *row
 	signIn, open, send, update     *row
+	apps                           *row
 	version, hide                  *row
 
 	st        *Status
@@ -137,6 +138,8 @@ func (u *ui) build() {
 	u.signIn = newRow("Sign in")
 	systray.AddSeparator()
 	u.open, u.send, u.update = newRow("Open SeaTime"), newRow("Send now"), newRow("Check for updates")
+	u.apps = newRow(appsTitle)
+	u.apps.set("", false)
 	systray.AddSeparator()
 	u.version, u.hide = newInfo(), newRow("Hide until next login")
 	u.show(Menu(nil, u.o.Version).starting())
@@ -171,6 +174,7 @@ func (u *ui) loop() {
 	}
 	answers := make(chan answer, 2)
 	unhold := make(chan *row, 2)
+	goOn := make(chan bool, 4)
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, stopSignals...)
 	click := func(r *row, busy, path string) {
@@ -216,6 +220,12 @@ func (u *ui) loop() {
 			click(u.send, "Sending…", "send")
 		case <-u.update.it.ClickedCh:
 			click(u.update, "Checking…", "update")
+		case <-u.apps.it.ClickedCh:
+			go func() { goOn <- explainApps() }() // SeaTime's own words first; the menu stays alive meanwhile
+		case ok := <-goOn:
+			if ok {
+				click(u.apps, "Opening Settings…", "apps")
+			}
 		case <-u.hide.it.ClickedCh:
 			Hide()
 			u.quit = true
@@ -286,6 +296,7 @@ func (u *ui) show(v View) {
 	u.open.set("Open SeaTime", v.Open)
 	u.held(u.send, "Send now", v.Send)
 	u.held(u.update, when(v.Update, "Check for updates"), true)
+	u.held(u.apps, when(v.Apps, appsTitle), true)
 	u.version.set(v.Version, false)
 }
 

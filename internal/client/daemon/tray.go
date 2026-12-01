@@ -17,6 +17,7 @@ import (
 	"seatime/internal/client/stats"
 	"seatime/internal/client/store"
 	"seatime/internal/client/syncer"
+	"seatime/internal/client/textbox"
 	"seatime/internal/client/tray"
 	"seatime/internal/client/update"
 )
@@ -73,6 +74,7 @@ func (d *Daemon) TrayStatus(ctx context.Context) tray.Status {
 	if signedIn && st.Problem != tray.ProblemSignedOut {
 		st.Today = d.totals(ctx, auth, cfg, st.Now != "")
 	}
+	st.AppsAsk = d.boxState() == textbox.StateAsk
 	return st
 }
 

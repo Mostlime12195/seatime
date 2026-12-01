@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"seatime/internal/client/config"
+	"seatime/internal/client/keys"
 	"seatime/internal/client/localauth"
 	"seatime/internal/client/logx"
 	"seatime/internal/client/presence"
@@ -49,7 +50,11 @@ type toolAnswer struct {
 func (d *Daemon) tools() *toolinput.Watcher {
 	d.toolOnce.Do(func() {
 		if d.Tool == nil {
-			d.Tool = &toolinput.Watcher{Stat: presence.TerminalClock, Alive: presence.Alive, StepS: presence.TerminalStepS()}
+			dir := config.KeysDir()
+			d.Tool = &toolinput.Watcher{Stat: presence.TerminalClock, Alive: presence.Alive, StepS: presence.TerminalStepS(),
+				Keys: func(tty string, rdev uint64) (keys.Head, keys.Counts, bool) {
+					return keys.Read(dir, tty, rdev, presence.Alive)
+				}}
 		}
 	})
 	return d.Tool
@@ -123,12 +128,15 @@ func TellTool(cfg config.Config, q ToolAsk) bool {
 func (d *Daemon) toolLoop(ctx context.Context) {
 	t := time.NewTicker(toolinput.Every)
 	defer t.Stop()
-	for {
+	for n := 0; ; n++ {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
 			d.ToolOnce()
+			if n%120 == 119 { // every ten minutes: counts files whose tool is gone
+				keys.Sweep(config.KeysDir(), presence.Alive)
+			}
 		}
 	}
 }

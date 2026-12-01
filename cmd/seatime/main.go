@@ -34,7 +34,8 @@ usage: seatime <command> [flags]
   token       print the local secret for scripts that POST to the daemon (rotate: new secret)
   hook        called by harness hooks: seatime hook <adapter> <event>
   daemon      background sync + watchers + WakaTime-compatible endpoint
-  doctor      diagnose problems (--self-test: quick offline check of this binary)
+  doctor      diagnose problems (--self-test: quick offline check of this binary;
+              --apps: what SeaTime can read of AI apps' message boxes on this computer)
   update      install the newest release now (off / on: automatic daily updates)
   version
 `
@@ -52,6 +53,9 @@ func main() {
 	if cmd == "hook" { // never fails
 		runHook(args)
 		os.Exit(0)
+	}
+	if cmd == "wrap" { // ends as the tool, or with the tool's exit code
+		runWrap(args)
 	}
 	if showsNotice(cmd, args) {
 		if n := update.TakeNotice(config.DataDir()); n != "" {
@@ -96,6 +100,8 @@ func main() {
 		err = cmdSend(args)
 	case "doctor":
 		err = cmdDoctor(args)
+	case "textbox":
+		err = cmdTextbox(args)
 	case "update":
 		err = cmdUpdate(args)
 	case "version", "--version", "-v":

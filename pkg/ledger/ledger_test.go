@@ -391,7 +391,9 @@ func TestIdleNeverChangesHours(t *testing.T) {
 // Every example above with a typing record in each of its projects every
 // 30 s all day, under a session of its own and under the session the
 // examples use: the same minutes. A typing record is evidence, and no
-// count reads it.
+// count reads it, nor the numbers on it: half of these carry what a
+// wrapped terminal counts or what is read of an app's text box (typed,
+// deleted, pasted), half carry none.
 func TestTypingNeverChangesHours(t *testing.T) {
 	for _, ex := range examples {
 		l := ex.log()
@@ -402,8 +404,17 @@ func TestTypingNeverChangesHours(t *testing.T) {
 		for p := range projects {
 			for s := 0; s < 24*3600; s += 30 {
 				for _, sess := range []string{"s", "typing only"} {
-					l.add(event.Event{Kind: event.Typing, Harness: "claude-code", SessionID: sess, Project: p, TS: day.Add(time.Duration(s) * time.Second),
-						ToolInput: &event.ToolInput{Src: event.ToolTerminal, StepS: 8, OverMS: 30000, WatchedMS: 30000, Beats: []int{20, 12, 4}}})
+					in := &event.ToolInput{Src: event.ToolTerminal, StepS: 8, OverMS: 30000, WatchedMS: 30000, Beats: []int{20, 12, 4}}
+					switch s / 30 % 4 {
+					case 1:
+						in.Numbers = map[string]int64{"keys": 140, "deletes": 9, "other_keys": 3, "pastes": 0, "pasted_chars": 0, "burst_chars": 0}
+					case 2:
+						in.Numbers = map[string]int64{"keys": 0, "deletes": 0, "other_keys": 1, "pastes": 3, "pasted_chars": 90000, "burst_chars": 4000}
+					case 3:
+						in.Src, in.StepS = event.ToolFront, 5
+						in.Numbers = map[string]int64{"box_chars": 2000, "box_cursor": 2000, "box_added": 2000, "box_removed": 0, "box_jump": 1900}
+					}
+					l.add(event.Event{Kind: event.Typing, Harness: "claude-code", SessionID: sess, Project: p, TS: day.Add(time.Duration(s) * time.Second), ToolInput: in})
 				}
 			}
 		}

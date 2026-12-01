@@ -19,6 +19,7 @@ SeaTime is AGPL-3.0 (LICENSE). Everything below is compatible with it.
 ## Linked into seatime only
 
 - fyne.io/systray v1.12.2 (the menu bar icon): Apache-2.0
+- github.com/ebitengine/purego v0.11.3 (calls macOS's Accessibility interface without cgo): Apache-2.0
 - github.com/godbus/dbus/v5 v5.1.0 (the icon on Linux): BSD-2-Clause
 
 ## Linked into seatimed only

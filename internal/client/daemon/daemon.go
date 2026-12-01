@@ -32,6 +32,7 @@ import (
 	"seatime/internal/client/spool"
 	"seatime/internal/client/store"
 	"seatime/internal/client/syncer"
+	"seatime/internal/client/textbox"
 	"seatime/internal/client/toolinput"
 	"seatime/internal/client/update"
 	"seatime/internal/client/wakaproxy"
@@ -58,6 +59,9 @@ type Daemon struct {
 	Idle *idle.Recorder
 	// Tool reads each AI session's own input clock (nil = the system's).
 	Tool *toolinput.Watcher
+	// Boxes reads the message boxes of the tools that are apps (nil = the
+	// system's reading process).
+	Boxes *textbox.Feed
 	// Exit replaces os.Exit (tests).
 	Exit func(code int)
 	// Probes overrides the canary's harness list (tests).
@@ -92,6 +96,8 @@ type Daemon struct {
 	syncMu     sync.Mutex
 	trayTotals trayTotals
 	toolOnce   sync.Once
+	boxOnce    sync.Once
+	boxWake    boxWake
 }
 
 // ErrRestart is what Run returns when the daemon should start again on the
@@ -145,6 +151,8 @@ func (d *Daemon) handler(cfg config.Config) http.Handler {
 	mux.HandleFunc("/seatime/tray", d.handleTray)
 	mux.HandleFunc("/seatime/tray/send", d.handleTraySend)
 	mux.HandleFunc("/seatime/tray/update", d.handleTrayUpdate)
+	mux.HandleFunc("/seatime/tray/apps", d.handleTrayApps)
+	mux.HandleFunc("/seatime/textbox/test", d.handleBoxTest)
 	waka := wakaproxy.New(d.Pipeline, cfg.ForwardURL)
 	waka.ForwardFn = newForwardWatcher(cfg.ForwardURL).get
 	mux.Handle("/", waka)
@@ -217,6 +225,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}
 	go d.toolLoop(ctx)
+	go d.boxLoop(ctx)
 	go d.gitLoop(ctx)
 	go d.spoolLoop(ctx)
 	go d.heldLoop(ctx)

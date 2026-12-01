@@ -63,6 +63,14 @@ func ConfigPath() string { return filepath.Join(DataDir(), "config.json") }
 func AuthPath() string   { return filepath.Join(DataDir(), "auth.json") }
 func BinDir() string     { return filepath.Join(DataDir(), "bin") }
 
+// KeysDir holds the counts of what was typed into each wrapped AI tool's
+// terminal (package keys): numbers only.
+func KeysDir() string { return filepath.Join(DataDir(), "keys") }
+
+// ShimDir holds the launcher files SeaTime puts first on PATH for the AI
+// tools that run in a terminal (package setup).
+func ShimDir() string { return filepath.Join(DataDir(), "shims") }
+
 // SpoolDir holds events hooks could not store in time (see package spool).
 func SpoolDir() string { return filepath.Join(DataDir(), "spool") }
 func StateDir(name string) string {
@@ -136,7 +144,22 @@ type Config struct {
 	// FrontWindowOff turns the front-window check off even while the
 	// server's prompt check is on (FrontOn).
 	FrontWindowOff bool `json:"front_window_off,omitempty"`
+	// TerminalKeys: nil/true = SeaTime sits between the terminal and the
+	// AI tools that run in one, and counts what is typed (how many
+	// characters, deletes and pastes; never which). false = it does not:
+	// the launcher files and the PATH line are removed, and a launcher
+	// that is still on some shell's PATH runs the tool directly.
+	TerminalKeys *bool `json:"terminal_keys,omitempty"`
+	// AppTyping: how SeaTime reads the message box of an AI tool that is
+	// an app, through the system's screen-reader interface (its length
+	// and the cursor's place, never its text). "" = in apps that are not
+	// code editors; "all" = in code editors too (they may switch to their
+	// screen-reader mode); "off" = never.
+	AppTyping string `json:"app_typing,omitempty"`
 }
+
+// TerminalKeysEnabled reports whether tools in a terminal are wrapped.
+func (c Config) TerminalKeysEnabled() bool { return c.TerminalKeys == nil || *c.TerminalKeys }
 
 // ServiceState is the background-service mechanism chosen by setup.
 type ServiceState struct {

@@ -229,6 +229,8 @@ func cmdDoctor(args []string) error {
 			return nil
 		case "--self-test":
 			return cmdSelfTest(os.Stdout)
+		case "--apps", "-apps":
+			return doctorApps(args)
 		}
 	}
 	var cs []check
@@ -269,6 +271,9 @@ func cmdDoctor(args []string) error {
 			add("warn", "silent harness", l)
 		}
 		st.Close()
+	}
+	for _, c := range typingChecks(cfg) {
+		cs = append(cs, c)
 	}
 	if p, err := lookGit(); err != nil {
 		add("warn", "git", "not found: commit tracking disabled")

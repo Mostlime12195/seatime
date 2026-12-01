@@ -17,5 +17,11 @@ jobs:
           cache: true
       - name: unit tests (client)
         run: go test ./cmd/seatime/... ./internal/client/... ./internal/adapters/... ./pkg/...
+      - name: terminal for a tool (these tests must run here, not skip)
+        run: |
+          go test -count=1 -v ./internal/client/wrap/ ./internal/client/keys/ 2>&1 | tee wrap.txt
+          if grep -q -- '--- SKIP' wrap.txt; then echo "a test was skipped"; exit 1; fi
+      - name: a tool behind a terminal of its own, and the app reader
+        run: sh scripts/mac-wrap-check.sh
       - name: install, record, uninstall
         run: sh scripts/mac-smoke.sh

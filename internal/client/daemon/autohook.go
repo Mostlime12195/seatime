@@ -48,6 +48,11 @@ func (d *Daemon) AutoHookOnce() []setup.HookResult {
 	}
 	res, changed := setup.SyncHooks(d.Adapters, bin, &cfg, nil, false)
 	d.keepHookResults(res)
+	// the launchers of the tools that run in a terminal: made for a tool
+	// that is newly in use, and again when the binary has moved
+	for _, s := range setup.SyncShims(cfg, setup.ShimOptions{Bin: bin, Wanted: setup.WantedFrom(res)}) {
+		logx.Printf("terminal keys: %s", s)
+	}
 	for _, r := range res {
 		switch r.Status {
 		case "installed":

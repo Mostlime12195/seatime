@@ -29,6 +29,7 @@ irm https://seatime.example.com/install.ps1 | iex
 You do not need admin rights. The installer checks the SHA-256 checksum of the download. Then it:
 
 - adds SeaTime's hooks to every AI tool that it finds;
+- puts a launcher in front of Claude Code and Codex in the terminal (one line in your shell's startup file), so that SeaTime can count how much you type into them. If SeaTime is missing or broken, the tool starts as it always did;
 - starts SeaTime in the background, and again each time the computer starts;
 - connects your WakaTime or Hackatime editor plugin, as described under Privacy;
 - opens your browser so that you can sign in.
@@ -63,6 +64,8 @@ Your prompts and shell commands stay on your computer, and so do file paths. A s
 
 SeaTime keeps the text of your prompts on your computer for the prompt check ([docs/RULE.md](docs/RULE.md)). While the check is on, an AI model reads each new prompt with the chat and the code change around it, and with the project's name, some of its file names and the start of its README. The server passes these on for the check and stores none of them. You can delete the prompt text from the Settings page. The hashes stay, so your hours and the records that the server checks do not change. A prompt that you send again also still counts as a repeat. A prompt without its text cannot be checked. So if a prompt is still waiting for the check, or if the server asks for it later, its time does not count.
 
+SeaTime also notes how much you type into an AI tool: how many keys, deletes and pasted characters in a terminal, and on macOS, if you allow it, how long the text in an AI app's message box is. It records these numbers and never which keys you pressed or what you wrote. They show a reviewer that a prompt was typed. They do not change your hours. macOS asks for the Accessibility permission before SeaTime may look at an app; the menu bar icon offers it, and SeaTime works the same if you say no.
+
 If your editor has the WakaTime or Hackatime plugin, SeaTime reads its heartbeats and passes them on to Hackatime unchanged, so your Hackatime stats stay the same. You can turn that off on the Settings page. Data from AI tools is never sent to Hackatime.
 
 ## Applications
@@ -92,7 +95,7 @@ To add support for another AI tool, read "Writing a new adapter" in [docs/ADAPTE
 You never need these. Most of them do the same thing as the website, or as something that SeaTime does on its own. The rest are for people who want to look closer.
 
 - `seatime today`, `seatime dash`: your hours, in the terminal or on a page served by your own computer.
-- `seatime status`, `seatime doctor`: what SeaTime is doing, and a check that also repairs hooks.
+- `seatime status`, `seatime doctor`: what SeaTime is doing, and a check that also repairs hooks. `seatime doctor --apps` shows what SeaTime can read of AI apps' message boxes on this computer.
 - `seatime login`: sign this computer in again.
 - `seatime name <project> <name>`: name a project. A name set on the website takes priority.
 - `seatime setup --also-hackatime=false`, `seatime update off`, `seatime forget`, `seatime uninstall`: the same as the settings above. `seatime update` installs the newest release now. `seatime uninstall --harness claude-code` removes the hooks from one tool, and SeaTime does not add them back.

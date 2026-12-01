@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+func TestMenuOffersAppsOnlyWhenTheDaemonSaysSo(t *testing.T) {
+	if Menu(&Status{Version: "v1"}, "v1").Apps || !Menu(&Status{Version: "v1", AppsAsk: true}, "v1").Apps {
+		t.Fatal("the row for typing in AI apps does not follow the daemon")
+	}
+	if Flash(Reply{Result: Asked}, true, "v1") == "Did not work" {
+		t.Fatal("no words for a click that worked")
+	}
+}
+
 func TestMenu(t *testing.T) {
 	// the daemon does not answer: one line, nothing to click
 	v := Menu(nil, "v1.2.3")

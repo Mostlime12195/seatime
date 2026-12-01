@@ -183,6 +183,11 @@ func Setup(o Options) (*Report, error) {
 		rep.Hints = append(rep.Hints, "no supported AI tool found yet: install one, and SeaTime hooks it automatically within about 10 minutes")
 	}
 
+	// Tools in a terminal: the launchers that let SeaTime count typed keys.
+	for _, s := range SyncShims(cfg, ShimOptions{Bin: bin, Dry: o.DryRun, Wanted: WantedFrom(rep.Hooks)}) {
+		o.say("terminal keys: %s", s)
+	}
+
 	// WakaTime / Hackatime proxy.
 	_, cfgErr := os.Stat(wakaCfgPath())
 	hasWakaCfg := cfgErr == nil
@@ -379,6 +384,7 @@ func Uninstall(o Options, purge bool) error {
 		o.say("wakatime: FAILED: %v", err)
 	}
 	RemoveTray(o)
+	RemoveShims(o)
 	_ = UninstallService(o, &cfg)
 	if !o.DryRun {
 		removeOldExtension()

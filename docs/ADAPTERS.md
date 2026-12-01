@@ -309,9 +309,10 @@ The hook tells the daemon at a session's start, at each prompt and at each agent
 it: any `seatime hook` call that sends `session_start`, `prompt` or `agent_stop` with a session id does it. A log
 watcher (Cline family, Aider, Amp) does not run under the tool, so its sessions have no typing records.
 
-Two things can be added later with no change to a server that knows typing records: another way of measuring (a new
-word in `tool_input.src`) and another number about the input (a name in `tool_input.numbers`, which is empty today).
-The server keeps both as they come, and the review API passes them on.
+Two things can be added with no change to a server that knows typing records: another way of measuring (a new word
+in `tool_input.src`) and another number about the input (a name in `tool_input.numbers`). The server keeps both as
+they come, and the review API passes them on. The numbers that are sent today are under "Numbers on a typing record"
+below.
 
 What one beat means depends on the clock (`step_s`):
 
@@ -332,10 +333,117 @@ Known limits:
   CLI, Copilot, Cursor, Antigravity, opencode); otherwise the daemon learns the terminal at that prompt.
 - After the daemon restarts, a session is not watched until its next hook call.
 - The clock moves when the tool reads from the terminal. Keys sent by a program (`tmux send-keys`) move it too, and
-  so does a paste, once.
+  so does a paste, once. Where the terminal is wrapped, the record's numbers tell these apart.
+- A terminal belongs to the session that SeaTime heard from last. A session that the tool left behind in the same
+  terminal (after `/clear`, say) has no typing records from then on.
 - A typing record reaches the server with the next sync, up to about 90 seconds after it is written.
 - The server leaves out a typing record whose time is more than 10 minutes before a checkpoint the device had
   already sent: it was written after the fact.
+
+## Numbers on a typing record
+
+A typing record says when input came. Where something can count the input, the record also says how much, in
+`tool_input.numbers`. The numbers are evidence like the rest of the record: no count reads them. They are counts and
+lengths only. Nothing records which keys were pressed or what a text box holds, on disk, in a log or on the wire.
+
+A record without numbers was not counted: the tool was started without SeaTime in front of it, or its text box could
+not be read. A record with numbers has every name of its kind, also at 0.
+
+### A tool in a terminal (macOS, Linux): what was typed
+
+Since the session's record before this one:
+
+- `keys`: characters typed one at a time.
+- `deletes`: presses of Backspace or Delete, and of the keys that delete a word or a line.
+- `other_keys`: keys that are neither: Enter, Tab, Escape, arrows, Ctrl and Alt combinations.
+- `pastes`, `pasted_chars`: pastes that the terminal labelled as one (bracketed paste), and the characters in them.
+- `burst_chars`: characters that came 8 or more in one read with no paste label. A paste into a tool that did not ask
+  for labels, keys sent by a program (`tmux send-keys`), dictation, or a terminal that lagged.
+
+A typed prompt shows as `keys` near its length over several records. A pasted prompt shows as one record with
+`pastes` 1 and its length in `pasted_chars`. The record written at a prompt includes the Enter that sent it.
+
+To count them, SeaTime sits between the terminal and the tool (`internal/client/wrap`, `internal/client/keys`):
+
+- **How it gets there.** Setup and the daemon keep a launcher file named like the tool (`claude`, `codex`) in
+  `<data dir>/shims`, and one line in the shell's startup file (`.zshrc`, `.bashrc`, `.bash_profile` or `.profile`,
+  fish's `conf.d`) that puts that folder first on `PATH`. A file is made only for the login shell; a line is added
+  only once a terminal tool is in use. Terminals opened after that find the launcher. The launcher looks for the real
+  tool further along `PATH` each time it runs, so a tool that updates or moves is found again. The tool's own files
+  are never touched.
+- **What runs.** `seatime wrap` gives the tool a terminal of its own, passes every byte between the two terminals
+  unchanged, and counts the input bytes on the way. A second SeaTime process leads the tool's terminal as a shell
+  would, so that Ctrl-Z and `fg` work. Window size, signals and the exit code pass through.
+- **Where the counts go.** One 96-byte file for each wrapped terminal in `<data dir>/keys`, rewritten in place at
+  most once a second, and at once on Enter or a paste. The daemon reads it when it writes a typing record. It holds
+  running totals and nothing else, and is removed when the tool ends.
+- **When SeaTime's part fails, the tool runs as if SeaTime were not there.** The launcher starts the tool directly
+  when input or output is not a terminal, when the SeaTime binary is missing, broken or says no, and when
+  `SEATIME_WRAP` is set (any value; a tool started inside a wrapped tool is not wrapped again). `seatime wrap` itself
+  becomes the tool when it cannot make the terminal or the counts file. Counting only looks at the bytes: if it
+  fails, they still flow. Nothing in this path waits for the daemon, the network or the database.
+- **Off switch.** `"terminal_keys": false` in `config.json`: the launchers and the `PATH` line are removed, and a
+  launcher that is still on some open shell's `PATH` runs the tool directly. `seatime uninstall` removes them too.
+
+Known limits:
+
+- Windows: not built. A tool in a Windows console has typing records from the front window only, without numbers.
+- A tool started by its full path (or an alias to it), or from a shell that was open before the launcher existed, is
+  not wrapped.
+- The two SeaTime processes take about 25 MB of memory together, and a start takes about 10 ms longer (measured on
+  this server).
+- If the SeaTime process in the person's terminal is killed with `kill -9`, the tool ends and the terminal is left
+  in raw mode (`reset` brings it back). Nothing in SeaTime does that; the daemon and updates never touch it.
+- When the tool ends, programs that it left running in its terminal get the hang-up signal, as when a terminal
+  window closes. Without SeaTime they would stay attached to the person's terminal.
+- A launcher that finds its tool gone removes itself and is not made again for 24 hours.
+- The terminal is the one of the session that SeaTime heard from last. What is typed before the daemon knows a
+  session is not counted for it.
+- A terminal's own answers to the tool and mouse reports are not keys. A sequence the counter does not know counts
+  as nothing.
+- Not yet run on a Mac. If macOS does not let SeaTime open the tool's terminal the way it expects, tools start
+  directly and `seatime.log` says why.
+
+### A tool that is an app (macOS): its message box
+
+On a record from the front window, read once a second while the tool's own window is in front:
+
+- `box_chars`: characters in the text box that has the keyboard, at the record's time.
+- `box_cursor`: the cursor's place, in characters from the start.
+- `box_added`, `box_removed`: characters the box grew and shrank by since the record before. Sending a prompt
+  empties the box.
+- `box_jump`: the most the box grew between two readings. Typing grows it by a few characters a second. A paste
+  comes in one step.
+
+They are read through the system's screen-reader interface (`internal/client/textbox`; on macOS the Accessibility
+API). SeaTime asks an app for the role of the element that has the keyboard, its number of characters and the
+selected range. It never asks for the attributes that hold the text, skips password boxes, and reads only the
+windows of processes that a hook named as the tool's.
+
+- **Permission.** macOS lets a program read other apps only after the person switches it on under System Settings >
+  Privacy & Security > Accessibility. SeaTime never asks by itself. While an AI app is in use and the permission is
+  missing, the menu bar icon has a row "Show typing in AI apps…". It explains what is read, then has macOS ask and
+  opens that settings page. `seatime doctor --apps` has macOS ask too, when the person runs it. Saying no changes
+  nothing: the session keeps its typing records without numbers.
+- **A separate process.** `seatime textbox` does the reading, started by the daemon only while such a session is in
+  use. If it fails three times, it is not started again until the daemon restarts. The daemon, the icon and the
+  tools are not affected.
+- **Electron apps.** Claude's and Codex's apps and editors like Cursor show nothing to a screen reader until one asks
+  them to turn that support on. SeaTime asks an app that shows no text box, once, unless it is a code editor of the
+  VS Code family: those switch to a screen-reader mode when asked. `"app_typing": "all"` in `config.json` includes
+  them, `"off"` reads no app.
+- **`seatime doctor --apps`** reads whatever app is in front for a minute and prints what it could read
+  (`--wake` also asks apps to turn their support on). It prints app names and numbers to the terminal only.
+
+Known limits:
+
+- Nothing of this has run on a Mac yet. The calls were written from Apple's documentation.
+- The permission belongs to one build of the binary. macOS may ask again after a SeaTime update, because the
+  binaries are not signed with a developer certificate.
+- Windows (UI Automation) and Linux are not built. Sessions there keep the front-window records without numbers.
+- The box that has the keyboard may be another text box of the tool's window, such as a search field or, in an
+  editor, a file.
+- With the front-window check off, an app session has no typing records and so no numbers.
 
 ## AI edits seen only through the editor plugin (`ai coding`)
 

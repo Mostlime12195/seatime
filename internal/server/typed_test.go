@@ -206,6 +206,14 @@ func TestTypingRecordsAreEvidenceOnly(t *testing.T) {
 		event.Event{TS: t0.Add(60 * time.Minute), Kind: event.AgentStop, Harness: "claude-code", SessionID: "s"},
 		typing(62*time.Minute, 22*60, 0), // typed, and never sent
 	)
+	// what a client that sits in front of the terminal counts: the first
+	// prompt came as one paste, the second was typed. The counts below are
+	// the ones this test had before these numbers existed: they change
+	// nothing.
+	evs[0].ToolInput.Numbers = map[string]int64{"keys": 0, "deletes": 0, "other_keys": 1, "pastes": 1, "pasted_chars": 5400, "burst_chars": 0}
+	for i := 3; i <= 19; i++ {
+		evs[i].ToolInput.Numbers = map[string]int64{"keys": 150, "deletes": 4, "other_keys": 0, "pastes": 0, "pasted_chars": 0, "burst_chars": 0}
+	}
 	// that last one as a later client may write it: measured another way,
 	// with numbers this server has no name for
 	later := evs[len(evs)-1].ToolInput
@@ -309,10 +317,16 @@ func TestTypingRecordsAreEvidenceOnly(t *testing.T) {
 	if in := typed[18].ToolInput; in == nil || in.Src != "a later way" || len(in.Numbers) != 2 || in.Numbers["some count"] != 12 {
 		t.Fatalf("a typing record from a later client, as a reviewer reads it: %+v", in)
 	}
-	for _, r := range typed[:18] {
-		if r.ToolInput == nil || r.ToolInput.Src != event.ToolTerminal || r.ToolInput.StepS != 8 || r.ToolInput.Numbers != nil || r.Session != prompts[0].Session || r.Harness != "claude-code" || r.Words != 0 || r.Check != nil {
+	for i, r := range typed[:18] {
+		if r.ToolInput == nil || r.ToolInput.Src != event.ToolTerminal || r.ToolInput.StepS != 8 || len(r.ToolInput.Numbers) != 6 || r.Session != prompts[0].Session || r.Harness != "claude-code" || r.Words != 0 || r.Check != nil {
 			t.Fatalf("a typing record, as a reviewer reads it: %+v", r)
 		}
+		if n := r.ToolInput.Numbers; i == 0 && (n["pastes"] != 1 || n["pasted_chars"] != 5400 || n["keys"] != 0) || i > 0 && (n["keys"] != 150 || n["deletes"] != 4 || n["pastes"] != 0) {
+			t.Fatalf("typing record %d's numbers, as a reviewer reads them: %v", i, n)
+		}
+	}
+	if prompts[0].ToolInput.Numbers != nil || prompts[1].ToolInput.Numbers != nil {
+		t.Fatal("a prompt carries numbers: they stay on the typing records")
 	}
 	if in := prompts[0].ToolInput; in == nil || len(in.Beats) != 2 || in.StepS != 8 || in.OverMS != 600000 || in.WatchedMS != 600000 ||
 		!prompts[0].NotTypedInTool || prompts[0].NotTyped || prompts[0].Check == nil || prompts[0].Check.Minutes != 15 {

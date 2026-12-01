@@ -35,6 +35,10 @@ type Status struct {
 	Tool    string `json:"tool,omitempty"`
 	// Updates: this build can update itself (a release build).
 	Updates bool `json:"updates,omitempty"`
+	// AppsAsk: an AI tool that is an app is in use, and the system has
+	// not been told yet to let SeaTime read its message box (macOS's
+	// Accessibility permission). The menu then offers to set it up.
+	AppsAsk bool `json:"apps_ask,omitempty"`
 }
 
 // Totals are the account's numbers as the website shows them.
@@ -64,6 +68,7 @@ const (
 	Updated   = "updated" // installed; the daemon is starting again on it
 	Current   = "current" // already the newest release
 	Stayed    = "stayed"  // the new release did not work here
+	Asked     = "asked"   // the system is asking the person; the settings page is open
 )
 
 // View is the menu, row by row. A row with no text is not shown.
@@ -76,6 +81,7 @@ type View struct {
 	Open      bool // "Open SeaTime" can be clicked
 	Send      bool // "Send now" can be clicked
 	Update    bool // "Check for updates"
+	Apps      bool // "Show typing in AI apps…"
 	Version   string
 }
 
@@ -110,6 +116,7 @@ func Menu(st *Status, own string) View {
 	v.Open = st.Site != ""
 	v.Send = st.Account != "" && st.Problem != ProblemSignedOut
 	v.Update = st.Updates
+	v.Apps = st.AppsAsk
 	return v
 }
 
@@ -136,6 +143,8 @@ func Flash(r Reply, ok bool, own string) string {
 		return "Up to date"
 	case Stayed:
 		return "Stayed on " + own
+	case Asked:
+		return "Switch on “seatime” in the list"
 	}
 	return "Did not work"
 }

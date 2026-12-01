@@ -15,6 +15,14 @@
 // Each covers the time since the one before, so together they say when
 // the tool was watched and when input came. Times are held in memory
 // only, for the last Keep. Nothing here changes hours.
+//
+// A record can also carry numbers about the input (event.ToolInput
+// Numbers), where something can count them: for a terminal SeaTime sits
+// in front of (package wrap), how many characters, deletes and other
+// keys were typed and what was pasted (package keys); for a tool's own
+// window, the length of its text box and the cursor's place in it, read
+// through the system's screen-reader interface (package textbox). Numbers
+// only, as everything here.
 package toolinput
 
 import (
@@ -23,6 +31,7 @@ import (
 	"sync"
 	"time"
 
+	"seatime/internal/client/keys"
 	"seatime/pkg/event"
 )
 
@@ -69,6 +78,9 @@ type Watcher struct {
 	// StepS is what one reading of a terminal's clock stands for
 	// (presence.TerminalStepS).
 	StepS int
+	// Keys reads the totals of what was typed into a terminal SeaTime
+	// sits in front of (keys.Read). nil, or ok false: it does not.
+	Keys func(tty string, rdev uint64) (keys.Head, keys.Counts, bool)
 
 	mu sync.Mutex
 	ss map[string]*session
@@ -104,7 +116,34 @@ type session struct {
 	sent  time.Time      // the time its last record went up to (zero: none yet)
 	beats []int64        // unix seconds, oldest first: those no record holds yet
 	spans [][2]time.Time // when its clock was being read, since sent
+
+	// what was typed into its terminal, when SeaTime sits in front of it
+	wrapped bool        // the totals below are of the terminal's counts file
+	whead   keys.Head   // which process wrote them
+	wbase   keys.Counts // the totals the last record went up to
+
+	// its window's text box, when the system lets SeaTime read it
+	box                Box
+	boxKnown, boxFresh bool // a reading to compare the next with; one since the last record
+	added, removed     int  // characters the box grew and shrank by since the last record
+	jump               int  // the most it grew between two readings
 }
+
+// Box is one reading of the text box that has the keyboard in an AI
+// tool's own window: how many characters it holds and where the cursor
+// is. Never the text.
+type Box struct {
+	Chars, Cursor int
+}
+
+// The names a text box's numbers go by in a typing record.
+const (
+	NumBoxChars   = "box_chars"   // characters in the box at the record's time
+	NumBoxCursor  = "box_cursor"  // the cursor's place, in characters from the start
+	NumBoxAdded   = "box_added"   // characters the box grew by since the record before
+	NumBoxRemoved = "box_removed" // characters it shrank by (sending a prompt empties it)
+	NumBoxJump    = "box_jump"    // the most it grew between two readings: a paste comes in one step
+)
 
 func (w *Watcher) now() time.Time {
 	if w.Now != nil {
@@ -146,15 +185,102 @@ func (w *Watcher) Tell(r Reg) {
 				return
 			}
 			s.tty, s.rdev, s.pid, s.clock = r.TTY, r.Rdev, r.PID, sec
+			s.wrapped = false
 		}
 		s.src, s.chain = event.ToolTerminal, nil
+		w.own(s)
 		w.read(s, now)
 	case len(r.Chain) > 0:
 		if s.src != event.ToolFront {
 			s.beats, s.spans = nil, nil
 		}
-		s.src, s.tty, s.chain = event.ToolFront, "", slices.Clone(r.Chain)
+		s.src, s.tty, s.wrapped, s.chain = event.ToolFront, "", false, slices.Clone(r.Chain)
 	}
+}
+
+// own gives a terminal to the session heard from last. A tool that begins
+// a new session in the same terminal leaves its old one behind: that one
+// is no longer read, and what was typed since its last record goes to the
+// session that has the terminal when the next record is written.
+func (w *Watcher) own(s *session) {
+	for _, o := range w.ss {
+		if o == s || o.tty != s.tty || o.rdev != s.rdev {
+			continue
+		}
+		if o.wrapped && !s.wrapped && o.pid == s.pid { // the same tool, not a new one in a terminal of the same name
+			s.wrapped, s.whead, s.wbase = true, o.whead, o.wbase
+		}
+		o.tty, o.wrapped = "", false
+	}
+	if !s.wrapped {
+		w.typed(s) // the first look: what was typed before the session was known is not its
+	}
+}
+
+// typed is what was typed into a session's terminal since its last
+// record, by name; nil when SeaTime does not sit in front of the terminal.
+// The session then counts it as sent.
+func (w *Watcher) typed(s *session) map[string]int64 {
+	if w.Keys == nil || s.src != event.ToolTerminal || s.tty == "" {
+		s.wrapped = false
+		return nil
+	}
+	h, c, ok := w.Keys(s.tty, s.rdev)
+	if !ok {
+		s.wrapped = false
+		return nil
+	}
+	if !s.wrapped || h != s.whead { // the first look at this tool's counts
+		s.wrapped, s.whead, s.wbase = true, h, c
+		return c.Since(c)
+	}
+	out := c.Since(s.wbase)
+	s.wbase = c
+	return out
+}
+
+// Box is told each reading of the text box in the window of the process
+// pid. ok false: the window has no text box with the
+// keyboard now (the next reading is not compared with the last). It
+// counts for the sessions whose tool's window is that process's.
+func (w *Watcher) Box(pid int, b Box, ok bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, s := range w.ss {
+		if s.src != event.ToolFront || !slices.Contains(s.chain, pid) {
+			continue
+		}
+		if !ok {
+			s.boxKnown = false
+			continue
+		}
+		if s.boxKnown {
+			if d := b.Chars - s.box.Chars; d > 0 {
+				s.added += d
+				s.jump = max(s.jump, d)
+			} else {
+				s.removed -= d
+			}
+		}
+		s.box, s.boxKnown, s.boxFresh = b, true, true
+	}
+}
+
+// FrontPIDs are the processes whose windows are the tools' of the
+// sessions watched through the front window and heard from in the last
+// Keep.
+func (w *Watcher) FrontPIDs() []int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	now := w.now()
+	var out []int
+	for _, s := range w.ss {
+		if s.src == event.ToolFront && now.Sub(s.heard) <= Keep {
+			out = append(out, s.chain...)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
 }
 
 func (w *Watcher) dropOldest() {
@@ -363,6 +489,14 @@ func (w *Watcher) take(s *session, at time.Time) event.ToolInput {
 		}
 	}
 	s.sent, s.beats, s.spans = at, later, spans
+	switch {
+	case s.src == event.ToolTerminal:
+		out.Numbers = w.typed(s)
+	case s.boxFresh:
+		out.Numbers = map[string]int64{NumBoxChars: int64(s.box.Chars), NumBoxCursor: int64(s.box.Cursor),
+			NumBoxAdded: int64(s.added), NumBoxRemoved: int64(s.removed), NumBoxJump: int64(s.jump)}
+		s.boxFresh, s.added, s.removed, s.jump = false, 0, 0, 0
+	}
 	return out
 }
 

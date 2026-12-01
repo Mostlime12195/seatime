@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"errors"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"seatime/internal/client/config"
 	"seatime/internal/client/localauth"
 	"seatime/internal/client/store"
+	"seatime/internal/client/textbox"
 	"seatime/internal/client/toolinput"
 	"seatime/pkg/event"
 )
@@ -238,5 +240,36 @@ func TestFrontWindowFeedsTheToolTrail(t *testing.T) {
 	d.Store.SetMeta(store.MetaFrontChain, "930,900")
 	if front, ok := d.frontNow(config.Config{FrontWindowCheck: true}, frontIs(900))(context.Background()); !ok || !front {
 		t.Fatal("front slices: the tool's window not seen in front")
+	}
+}
+
+// A tool with a window of its own: the daemon asks for that window's text
+// box to be read, hands the readings to the session, and the numbers are
+// on its typing record. The record's time and beats are as without them.
+func TestTextBoxReadingsReachTheTypingRecord(t *testing.T) {
+	d, _ := testDaemon(t)
+	d.Store.SetMeta(store.MetaRecordFields, "1")
+	const sid = "app-session"
+	toolSession(t, d, sid, time.Now().Add(-time.Minute))
+	d.tools().Tell(toolinput.Reg{Harness: "claude-code", Session: sid, Chain: []int{4242, 4200}})
+	ask := d.boxAsk()
+	if !slices.Equal(ask.PIDs, []int{4200, 4242}) || !slices.Equal(ask.Wake, ask.PIDs) {
+		t.Fatalf("asked for %+v", ask)
+	}
+	d.boxGot(textbox.Reading{PID: 4200, OK: true, New: true, Chars: 2, Cursor: 2})
+	d.boxGot(textbox.Reading{PID: 4200, OK: true, Chars: 30, Cursor: 30})
+	d.boxGot(textbox.Reading{PID: 7, OK: true, Chars: 999}) // no tool's window
+	rec, ok := d.tools().Prompt("claude-code", sid, time.Now())
+	if !ok {
+		t.Fatal("no record at the prompt")
+	}
+	d.typing(rec)
+	recs := typingRecords(t, d)
+	if len(recs) != 1 || recs[0].ToolInput.Src != event.ToolFront {
+		t.Fatalf("records: %+v", recs)
+	}
+	want := map[string]int64{"box_chars": 30, "box_cursor": 30, "box_added": 28, "box_removed": 0, "box_jump": 28}
+	if !maps.Equal(recs[0].ToolInput.Numbers, want) {
+		t.Fatalf("numbers: got %v want %v", recs[0].ToolInput.Numbers, want)
 	}
 }
