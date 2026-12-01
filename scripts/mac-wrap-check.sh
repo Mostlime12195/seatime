@@ -29,10 +29,6 @@ grep -q 'through=1' "$T/out.txt" || fail "the tool was started directly, not thr
 grep -q '/dev/ttys' "$T/out.txt" || fail "the tool has no terminal"
 [ "$code" = 7 ] || fail "exit code $code, want the tool's 7"
 
-step "switched off for one run"
-script -q /dev/null env SEATIME_WRAP=0 "$T/seatime" wrap -- /bin/sh -c 'echo "through=$SEATIME_WRAP"' > "$T/off.txt" 2>&1 || true
-cat "$T/off.txt"
-
 step "the app reader loads"
 "$T/seatime" textbox --test --seconds 5 | tee "$T/box.txt"
 grep -q 'could not be used' "$T/box.txt" && fail "the system's interface could not be loaded"
