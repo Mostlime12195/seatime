@@ -474,7 +474,7 @@ WHERE c.status<>'' AND k.project_id=? GROUP BY c.status`, projectID)
 // the next cycle counts the segment once more, with those records.
 func (s *DB) CloseStreamSegments(ctx context.Context, deviceID string) error {
 	_, err := s.exec(ctx, `UPDATE segments SET is_open=0, until_ts=1+COALESCE(
-  (SELECT MAX(r.ts) FROM records r WHERE r.device_id=segments.device_id AND r.project=segments.rec_key AND r.data<>'' AND r.seq>=segments.seq_lo), segments.last_ts)
+  (SELECT MAX(r.ts) FROM records r WHERE r.device_id=segments.device_id AND r.project=segments.rec_key AND r.data<>'' AND r.kind<>'typing' AND r.seq>=segments.seq_lo), segments.last_ts)
 WHERE device_id=? AND stream=1 AND is_open=1`, deviceID)
 	return err
 }

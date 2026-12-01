@@ -248,6 +248,7 @@ func (s *Syncer) SyncOnce(ctx context.Context) (bool, error) {
 	if n := lastResp.EarlierPrompts; n != 0 { // -1: none
 		_ = s.Store.SetMeta(store.MetaEarlier, strconv.Itoa(max(n, 0)))
 	}
+	_ = s.Store.SetMeta(store.MetaRecordFields, strconv.Itoa(lastResp.RecordFields))
 	if lastResp.CheckTimeoutS > 0 {
 		_ = s.Store.SetMeta(MetaCheckTimeout, strconv.Itoa(lastResp.CheckTimeoutS))
 	}

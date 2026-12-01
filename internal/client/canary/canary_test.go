@@ -76,6 +76,12 @@ func TestCheckFindsSilentHarnessOnly(t *testing.T) {
 	if s, _ := Check(st, home, now, Probes()); len(s) != 1 {
 		t.Fatal("backfill must not silence the canary")
 	}
+	// neither does a typing record, which the daemon writes while keys
+	// reach the tool's terminal, whether or not its hooks run
+	st.Append(event.Event{Kind: event.Typing, Harness: "claude-code", SessionID: "s", Project: "local:x", TS: now.Add(-80 * time.Second), ToolInput: &event.ToolInput{Src: event.ToolTerminal, StepS: 8}})
+	if s, _ := Check(st, home, now, Probes()); len(s) != 1 {
+		t.Fatal("a typing record must not silence the canary")
+	}
 	// a real hook event close to the file change: heard
 	st.Append(event.Event{Kind: event.AgentStop, Harness: "claude-code", TS: now.Add(-2 * time.Minute)})
 	if s, _ := Check(st, home, now, Probes()); len(s) != 0 {

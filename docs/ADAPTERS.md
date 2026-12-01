@@ -277,6 +277,66 @@ prompt at the time when it was sent.
 - **opencode / Kilo plugin:** not read. The plugin gets the prompt when it is sent. We have not verified whether the
   server keeps the time when a prompt was queued.
 
+## Input that reached the tool (typing records)
+
+While keyboard input reaches an AI tool itself, the daemon writes typing records (kind `typing`) into the log. They
+go to the server with the next sync, like an editor's heartbeats, whether or not a prompt is ever sent. A typing
+record names the session and carries `tool_input`: `beats`, in seconds before the record's time, and how long the
+tool was watched since the session's record before it. It never says which keys.
+
+- **When one is written:** when input came, at most every 30 seconds for a session, and once at each prompt. The
+  one at a prompt is written even with no input: it says the tool was watched and nothing reached it.
+- **What a prompt carries:** nothing. The server joins a session's typing records since its previous prompt, and
+  the review API gives the result with the prompt.
+- **What counts:** nothing. A typing record is evidence for a reviewer. No stretch is cut by one and no count reads
+  one.
+- **Older servers:** a device writes typing records only after a sync answer with `record_fields` 1 or more. Roll
+  out the server first.
+
+The input is read from one of two clocks, and from nothing else. The computer's input as a whole is never used in
+its place: a session with no typing records was not measured.
+
+- **A tool in a terminal (macOS, Linux; also over SSH and inside tmux):** the terminal's own last-input clock, the
+  one `w` prints as idle time. The hook runs under the tool, so it walks up its parent processes to the first one
+  with a terminal and takes the processes in that terminal's foreground: the tool, or the command that started it.
+  It gives the daemon the terminal's device and that process id. The daemon reads the clock every 5 seconds with one
+  `stat` call, and stops when the process is gone. Inside tmux the terminal is the pane's.
+- **A tool with no terminal (an editor's chat box, any tool on Windows):** the computer's input while the tool's own
+  window is in front, and only while the front-window check is on. The hook gives the daemon the process ids that
+  own the tool's window, at each prompt.
+
+The hook tells the daemon at a session's start, at each prompt and at each agent stop. An adapter needs no code for
+it: any `seatime hook` call that sends `session_start`, `prompt` or `agent_stop` with a session id does it. A log
+watcher (Cline family, Aider, Amp) does not run under the tool, so its sessions have no typing records.
+
+Two things can be added later with no change to a server that knows typing records: another way of measuring (a new
+word in `tool_input.src`) and another number about the input (a name in `tool_input.numbers`, which is empty today).
+The server keeps both as they come, and the review API passes them on.
+
+What one beat means depends on the clock (`step_s`):
+
+- **Linux terminal, 8:** the kernel moves the clock once per 8 seconds of wall time, to the second of the first key
+  read in those 8 seconds. Later keys in the same 8 seconds are not seen. Checked on this server (kernel 6.12, tmux).
+- **macOS terminal, 5:** the clock is read every 5 seconds, and a beat is a reading that found it moved. Not yet run
+  on a Mac.
+- **Front window, 5:** a 5-second reading of the computer's idle timer that found new input while the tool's window
+  was in front. Not yet run on Windows or a Mac.
+
+Known limits:
+
+- A tool started in the background of a terminal, or an editor started from a terminal that stays in its foreground:
+  the first has no typing records, the second gets the terminal's clock, where nobody types.
+- A tool that runs its hooks in a process group of their own (not a session of their own) has no typing records.
+  Claude Code on Linux does not do this for its Bash tool; its hooks are not checked yet, and no other tool is.
+- A session is watched before its first prompt only if the tool has a session-start hook (Claude Code, Codex, Gemini
+  CLI, Copilot, Cursor, Antigravity, opencode); otherwise the daemon learns the terminal at that prompt.
+- After the daemon restarts, a session is not watched until its next hook call.
+- The clock moves when the tool reads from the terminal. Keys sent by a program (`tmux send-keys`) move it too, and
+  so does a paste, once.
+- A typing record reaches the server with the next sync, up to about 90 seconds after it is written.
+- The server leaves out a typing record whose time is more than 10 minutes before a checkpoint the device had
+  already sent: it was written after the fact.
+
 ## AI edits seen only through the editor plugin (`ai coding`)
 
 The WakaTime proxy keeps the heartbeats that the plugin marks `ai coding`. It stores them as the agent's heartbeats, with the editor as the tool.

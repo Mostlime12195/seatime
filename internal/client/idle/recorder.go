@@ -42,6 +42,14 @@ type Recorder struct {
 	// window is in front (ok false: it cannot be told now). The minutes it
 	// answered go out as FrontSlices.
 	Front func(ctx context.Context) (front, ok bool)
+	// FrontNear, when set and true, has Front asked at every 5 s reading,
+	// also with no project active (only the active ones are recorded as
+	// FrontSlices). For systems where asking starts no program.
+	FrontNear func() bool
+	// Seen, when set, is told every 5 s reading of the idle timer, after
+	// Front was asked for it: when it was read, and how long ago the last
+	// input was (package toolinput).
+	Seen func(at time.Time, idle time.Duration)
 
 	// Near is how long after the last input the 5 s tick goes on reading
 	// the idle timer with no project active (Fast). Default 10 min.
@@ -188,8 +196,11 @@ func (r *Recorder) sample(ctx context.Context, record bool) {
 		return
 	}
 	front, frontOK := false, false
-	if record && r.Front != nil {
+	if r.Front != nil && (record || r.FrontNear != nil && r.FrontNear()) {
 		front, frontOK = r.Front(ctx)
+	}
+	if r.Seen != nil {
+		r.Seen(now, d)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

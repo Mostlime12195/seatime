@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"seatime/internal/client/presence"
+	"seatime/internal/client/project"
 	"seatime/internal/client/store"
 	"seatime/pkg/chain"
 	"seatime/pkg/event"
@@ -55,6 +56,34 @@ func (p *Pipeline) inputFacts(e *event.Event, project string) {
 	}
 	ms := in.Input.Milliseconds()
 	e.InputMS, e.InputOverMS, e.InputUnwatchedMS = &ms, in.Over.Milliseconds(), in.Unwatched.Milliseconds()
+}
+
+// toolSeen tells the daemon where the session's tool takes its input, at a
+// session's start, at each prompt and at an agent's stop: the person
+// writes the next prompt from then on. sent is set at a prompt: the
+// daemon then writes the session's typing record up to it, before the
+// prompt itself is recorded.
+func (p *Pipeline) toolSeen(e event.Event, sent time.Time) {
+	if p.Tool != nil && e.SessionID != "" {
+		p.Tool(e.Harness, e.SessionID, sent)
+	}
+}
+
+// Typing records that input reached a session's AI tool (event.Typing),
+// as the daemon read it from the tool's own terminal or window, under the
+// session's project. A session with no project yet has no record. It
+// touches nothing else: not the project's last-seen time, and not a
+// prompt that is held back.
+func (p *Pipeline) Typing(harness, session string, at time.Time, in event.ToolInput) error {
+	if session == "" {
+		return nil
+	}
+	key, _ := p.sessionProject(event.Event{SessionID: session}, "", project.Info{})
+	if key == "" {
+		return nil
+	}
+	_, err := p.Store.Append(event.Event{TS: at, Kind: event.Typing, Harness: harness, SessionID: session, Project: key, ToolInput: &in})
+	return err
 }
 
 // queuedFor sets QueuedMS on a prompt the AI tool held in its queue, typed

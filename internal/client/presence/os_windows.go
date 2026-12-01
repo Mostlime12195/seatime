@@ -10,6 +10,22 @@ import (
 // No terminal reading on Windows: its consoles have no access time.
 func terminal() Terminal { return nil }
 
+func toolTerminal() (Term, bool) { return Term{}, false }
+func terminalClock(string) (int64, uint64, error) {
+	return 0, 0, fmt.Errorf("no terminal clock: %w", ErrUnsupported)
+}
+
+func alive(pid int) bool {
+	h, err := syscall.OpenProcess(0x1000, false, uint32(pid)) // PROCESS_QUERY_LIMITED_INFORMATION
+	if err != nil {
+		return false
+	}
+	syscall.CloseHandle(h)
+	return true
+}
+
+const terminalStepS = 5
+
 var (
 	user32                       = syscall.NewLazyDLL("user32.dll")
 	procGetForegroundWindow      = user32.NewProc("GetForegroundWindow")
@@ -50,3 +66,7 @@ func (winWindows) Parent(pid int) (int, error) {
 	}
 	return 0, fmt.Errorf("process %d not found", pid)
 }
+
+// frontCheap: asking which window is in front starts no program here
+// (two calls into user32).
+const frontCheap = true

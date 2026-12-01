@@ -11,6 +11,14 @@ import (
 // every record in its private form, or as a bare leaf hash. The server
 // keeps what replayed to a checkpoint, and cuts and counts each project's
 // stretches of work from it.
+//
+// A typing record (event.Typing) is evidence for a reviewer and nothing
+// else. The queries that the count is cut and built from leave it out
+// (notTyping), so a device that sends them is counted as one that does
+// not; TypingRecords reads them for the review API.
+
+// notTyping is the SQL that leaves typing records out.
+const notTyping = ` AND kind<>'typing'`
 
 // Record is one position of a device's chain as the server holds it.
 type Record struct {
@@ -76,6 +84,10 @@ type Records interface {
 	// LastRecordSeq is the seq of the last revealed record of project key
 	// or of no project with seq >= lo and a time before until (0: none).
 	LastRecordSeq(ctx context.Context, deviceID, key string, lo int64, until time.Time) (int64, error)
+	// TypingRecords are a project key's typing records with a time in
+	// [since, until) (zero until: no end), by time. Every other method
+	// here leaves typing records out, except RecordRows.
+	TypingRecords(ctx context.Context, deviceID, key string, since, until time.Time) ([]Record, error)
 }
 
 func (s *DB) RecordStream(ctx context.Context, dev string) (*RecordStream, error) {
@@ -219,7 +231,7 @@ func (s *DB) RecordRows(ctx context.Context, dev string, lo, hi int64) ([]Record
 }
 
 func (s *DB) RecordKeys(ctx context.Context, dev string, lo int64, since time.Time) ([]string, error) {
-	rows, err := s.rows(ctx, `SELECT DISTINCT project FROM records WHERE device_id=? AND ts>=? AND seq>=? AND data<>'' AND project<>'' ORDER BY project`, dev, msOrZero(since), lo)
+	rows, err := s.rows(ctx, `SELECT DISTINCT project FROM records WHERE device_id=? AND ts>=? AND seq>=? AND data<>'' AND project<>''`+notTyping+` ORDER BY project`, dev, msOrZero(since), lo)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +248,7 @@ func (s *DB) RecordKeys(ctx context.Context, dev string, lo int64, since time.Ti
 }
 
 func (s *DB) RecordTimes(ctx context.Context, dev, key string, lo int64, since, until time.Time) ([]RecordTime, error) {
-	q, args := `SELECT seq,ts FROM records WHERE device_id=? AND project=? AND data<>'' AND seq>=? AND ts>=?`, []any{dev, key, lo, msOrZero(since)}
+	q, args := `SELECT seq,ts FROM records WHERE device_id=? AND project=? AND data<>'' AND seq>=? AND ts>=?`+notTyping, []any{dev, key, lo, msOrZero(since)}
 	if !until.IsZero() {
 		q += ` AND ts<?`
 		args = append(args, until.UnixMilli())
@@ -268,12 +280,12 @@ func (s *DB) RecordsBetween(ctx context.Context, dev string, from, to time.Time,
 		}
 		out = prev
 	}
-	rs, err := s.listRecords(ctx, `SELECT `+recCols+` FROM records WHERE device_id=? AND data<>'' AND ts>=? AND ts<=? ORDER BY ts, seq`, dev, from.UnixMilli(), to.UnixMilli())
+	rs, err := s.listRecords(ctx, `SELECT `+recCols+` FROM records WHERE device_id=? AND data<>'' AND ts>=? AND ts<=?`+notTyping+` ORDER BY ts, seq`, dev, from.UnixMilli(), to.UnixMilli())
 	return append(out, rs...), err
 }
 
 func (s *DB) LastRecordSeq(ctx context.Context, dev, key string, lo int64, until time.Time) (int64, error) {
-	q, args := `SELECT COALESCE(MAX(seq),0) FROM records WHERE device_id=? AND data<>'' AND (project=? OR project='') AND seq>=?`, []any{dev, key, lo}
+	q, args := `SELECT COALESCE(MAX(seq),0) FROM records WHERE device_id=? AND data<>'' AND (project=? OR project='') AND seq>=?`+notTyping, []any{dev, key, lo}
 	if !until.IsZero() {
 		q += ` AND ts<?`
 		args = append(args, until.UnixMilli())
@@ -281,4 +293,13 @@ func (s *DB) LastRecordSeq(ctx context.Context, dev, key string, lo int64, until
 	var n int64
 	err := s.row(ctx, q, args...).Scan(&n)
 	return n, err
+}
+
+func (s *DB) TypingRecords(ctx context.Context, dev, key string, since, until time.Time) ([]Record, error) {
+	q, args := `SELECT `+recCols+` FROM records WHERE device_id=? AND project=? AND kind='typing' AND data<>'' AND ts>=?`, []any{dev, key, msOrZero(since)}
+	if !until.IsZero() {
+		q += ` AND ts<?`
+		args = append(args, until.UnixMilli())
+	}
+	return s.listRecords(ctx, q+` ORDER BY ts, seq`, args...)
 }

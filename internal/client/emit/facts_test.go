@@ -206,3 +206,111 @@ func TestInputBeforeAPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The hook tells the daemon where a session's tool is at its start, at
+// each prompt and at each agent stop, and at a prompt also when it was
+// sent: the daemon then writes the session's typing record up to it. A
+// prompt carries nothing of that itself. A prompt that is kept back tells
+// the daemon when it is sent, not when it is recorded.
+func TestHookTellsTheDaemonAboutTheTool(t *testing.T) {
+	p, home := setup(t)
+	a := filepath.Join(home, "a")
+	type told struct {
+		harness, session string
+		at               time.Time
+	}
+	var got []told
+	p.Tool = func(harness, session string, at time.Time) { got = append(got, told{harness, session, at}) }
+	t0 := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Millisecond)
+	send := func(at time.Duration, kind event.Kind, session, text string) event.Event {
+		t.Helper()
+		e, err := p.EmitEvent(event.Event{TS: t0.Add(at), Kind: kind, Harness: "claude-code", SessionID: session, CWD: a, Text: text})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	send(0, event.SessionStart, "s1", "")
+	if e := send(time.Minute, event.Prompt, "s1", "add a settings page with a dark mode toggle"); e.ToolInput != nil {
+		t.Fatalf("a prompt carries tool input: %+v", e.ToolInput)
+	}
+	send(2*time.Minute, event.Tool, "s1", "")
+	send(3*time.Minute, event.AgentStop, "s1", "")
+	send(4*time.Minute, event.Prompt, "s2", "write the importer for the old format")
+	// a prompt kept back until the tool's log names its sender
+	log := logSays{}
+	p.Sender = log.sender
+	if e, err := p.EmitEvent(held(event.Event{TS: t0.Add(6 * time.Minute), Kind: event.Prompt, Harness: "claude-code", SessionID: "s2", CWD: a, Text: "and one more page for the billing settings"}, "p9")); err != nil || e.Kind != "" {
+		t.Fatalf("not kept back: %+v %v", e, err)
+	}
+	log["p9"] = "human"
+	send(7*time.Minute, event.AgentStop, "s2", "")
+	want := []told{
+		{"claude-code", "s1", time.Time{}},
+		{"claude-code", "s1", t0.Add(time.Minute)},
+		{"claude-code", "s1", time.Time{}},
+		{"claude-code", "s2", t0.Add(4 * time.Minute)},
+		{"claude-code", "s2", t0.Add(6 * time.Minute)},
+		{"claude-code", "s2", time.Time{}},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("told %d times, want %d: %+v", len(got), len(want), got)
+	}
+	for i, w := range want {
+		if g := got[i]; g.harness != w.harness || g.session != w.session || !g.at.Equal(w.at) {
+			t.Errorf("call %d: %+v, want %+v", i, g, w)
+		}
+	}
+	if prompts, _ := p.Store.Events(store.Query{Session: "s2", Kinds: []event.Kind{event.Prompt}}); len(prompts) != 2 {
+		t.Fatalf("s2 has %d prompts, want 2", len(prompts))
+	}
+}
+
+// A typing record goes into the log under its session's project, with the
+// input the daemon read and nothing else: no model, no folder. It is in
+// the chain. It is not activity, so the project's counted time, its
+// session's run facts and the count of the session's prompts are what
+// they are without it. A session with no project has no typing record.
+func TestTypingRecord(t *testing.T) {
+	p, home := setup(t)
+	a := filepath.Join(home, "a")
+	t0 := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Millisecond)
+	send := func(at time.Duration, e event.Event) event.Event {
+		t.Helper()
+		e.TS, e.Harness, e.SessionID, e.CWD = t0.Add(at), "claude-code", "s", a
+		got, err := p.EmitEvent(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	first := send(0, event.Event{Kind: event.Prompt, Text: "add a settings page with a dark mode toggle", Model: "opus"})
+	send(time.Minute, event.Event{Kind: event.Tool, Tool: "Read"})
+	in := event.ToolInput{Src: event.ToolTerminal, StepS: 8, OverMS: 30000, WatchedMS: 30000, Beats: []int{20, 12, 0}}
+	if err := p.Typing("claude-code", "s", t0.Add(90*time.Second), in); err != nil {
+		t.Fatal(err)
+	}
+	stop := send(2*time.Minute, event.Event{Kind: event.AgentStop})
+	second := send(3*time.Minute, event.Event{Kind: event.Prompt, Text: "keep the old colours behind a flag"})
+	if err := p.Typing("claude-code", "nobody", t0.Add(4*time.Minute), in); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := p.Store.Events(store.Query{Kinds: []event.Kind{event.Typing}})
+	if len(evs) != 1 {
+		t.Fatalf("%d typing records, want 1", len(evs))
+	}
+	e := evs[0]
+	if e.Project != first.Project || e.Project == "" || e.SessionID != "s" || e.Harness != "claude-code" || !e.TS.Equal(t0.Add(90*time.Second)) ||
+		e.Model != "" || e.CWD != "" || e.Text != "" || e.ToolInput == nil || len(e.ToolInput.Beats) != 3 || e.ToolInput.OverMS != 30000 {
+		t.Fatalf("the typing record: %+v", e)
+	}
+	if e.Kind.Activity() || e.Counts() {
+		t.Fatal("a typing record is activity")
+	}
+	if stop.Run == nil || stop.Run.Reads != 1 || stop.Run.Other != 0 || second.SessionPrompts != 2 {
+		t.Fatalf("the stop's run %+v, the second prompt's number %d", stop.Run, second.SessionPrompts)
+	}
+	if _, err := p.Store.VerifyChain(); err != nil {
+		t.Fatal(err)
+	}
+}

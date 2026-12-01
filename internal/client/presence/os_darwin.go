@@ -8,6 +8,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // psTerminal asks ps which terminal this process's nearest ancestor with
@@ -40,6 +42,73 @@ func (t psTerminal) Idle(ctx context.Context) (time.Duration, error) {
 	return 0, fmt.Errorf("no terminal: %w", ErrUnsupported)
 }
 
+// procOf asks the kernel for a process's ids (sysctl kern.proc.pid: no
+// program is started, no permission is needed for the user's own
+// processes).
+func procOf(pid int) (Proc, error) {
+	k, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return Proc{}, err
+	}
+	p := Proc{PID: pid, Parent: int(k.Eproc.Ppid), Group: int(k.Eproc.Pgid), Front: int(k.Eproc.Tpgid)}
+	if k.Eproc.Tdev != -1 { // NODEV
+		p.TTY = uint64(uint32(k.Eproc.Tdev))
+	}
+	return p, nil
+}
+
+// TTYPath names a pseudo terminal by its device number: /dev/ttysNNN,
+// where NNN is the minor number. The caller checks the device it finds
+// there has that number.
+func TTYPath(dev uint64) string {
+	if dev == 0 {
+		return ""
+	}
+	return fmt.Sprintf("/dev/ttys%03d", unix.Minor(dev))
+}
+
+func toolTerminal() (Term, bool) {
+	var chain []Proc
+	for pid, i := os.Getpid(), 0; pid > 1 && i < 16; i++ {
+		p, err := procOf(pid)
+		if err != nil {
+			break
+		}
+		chain = append(chain, p)
+		pid = p.Parent
+	}
+	pid, dev, ok := ToolOf(chain)
+	path := TTYPath(dev)
+	if !ok || path == "" {
+		return Term{}, false
+	}
+	if _, rdev, err := terminalClock(path); err != nil || rdev != dev {
+		return Term{}, false // not a pseudo terminal named that way
+	}
+	return Term{Path: path, Rdev: dev, PID: pid}, true
+}
+
+func terminalClock(path string) (int64, uint64, error) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return 0, 0, err
+	}
+	if st.Mode&syscall.S_IFMT != syscall.S_IFCHR {
+		return 0, 0, fmt.Errorf("%s: not a terminal: %w", path, ErrUnsupported)
+	}
+	return st.Atimespec.Sec, uint64(uint32(st.Rdev)), nil
+}
+
+func alive(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}
+
+// macOS moves a terminal's access time at each read, so one reading tells
+// apart what the daemon's own step does (believed from the kernel source;
+// not yet seen on a real Mac).
+const terminalStepS = 5
+
 // macWindows asks Launch Services for the front app's process (lsappinfo;
 // believed to need no permission prompt, unverified until a real Mac run).
 type macWindows struct{ run run }
@@ -65,3 +134,7 @@ func (m macWindows) Parent(pid int) (int, error) {
 	}
 	return strconv.Atoi(strings.TrimSpace(string(out)))
 }
+
+// frontCheap: asking which window is in front starts no program here
+// (lsappinfo is a program).
+const frontCheap = false

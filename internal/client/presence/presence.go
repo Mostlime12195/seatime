@@ -182,6 +182,11 @@ func FrontSupported(getenv func(string) string) bool { return windows(getenv) !=
 // OS gives none (Wayland, systems without a reader).
 func SystemWindows() Windows { return windows(os.Getenv) }
 
+// FrontCheap reports whether asking which window is in front starts no
+// program on this OS, so that it can be asked every few seconds for as long
+// as someone is at the computer.
+func FrontCheap() bool { return frontCheap }
+
 // Chain is the process ids whose window counts as the tool's own: this
 // process and its ancestors (inside tmux, the attached clients and
 // theirs). Process ids only, never names. nil when it cannot be told.

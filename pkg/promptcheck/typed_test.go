@@ -95,3 +95,53 @@ func TestShortestKind(t *testing.T) {
 		t.Fatalf("shortest %v, default %v", r.Shortest(), DefaultRules().Shortest())
 	}
 }
+
+// tool is the input that reached the tool before a prompt, as the session's
+// typing records give it.
+func tool(beats, stepS int, overS, watchedS int64) *event.ToolInput {
+	in := &event.ToolInput{Src: event.ToolTerminal, StepS: stepS, OverMS: overS * 1000, WatchedMS: watchedS * 1000}
+	for i := beats; i > 0; i-- {
+		in.Beats = append(in.Beats, i*stepS)
+	}
+	return in
+}
+
+// By the input that reached the tool itself. At 200 words a minute, 5
+// beats of 8 s are 40 s and allow 133 words. Time the tool's clock was not
+// watched counts as input, and a prompt with no typing record before it,
+// or one whose time was not watched at all, has no answer. The computer's
+// input does not enter: a person busy in another window has plenty of it.
+func TestNotTypedInTool(t *testing.T) {
+	words := func(n int) event.Event { return event.Event{Kind: event.Prompt, Words: n, CheckHash: "h"} }
+	busy := words(900)
+	ms := int64(600_000)
+	busy.InputMS = &ms
+	for _, c := range []struct {
+		name          string
+		e             event.Event
+		in            *event.ToolInput
+		wpm           float64
+		not, measured bool
+	}{
+		{"900 words, 5 beats of 8 s in 10 watched minutes", words(900), tool(5, 8, 600, 600), 200, true, true},
+		{"134 words on 5 beats", words(134), tool(5, 8, 600, 600), 200, true, true},
+		{"133 words on 5 beats", words(133), tool(5, 8, 600, 600), 200, false, true},
+		{"12 words and no beat (a program sent it)", words(12), tool(0, 8, 600, 600), 200, true, true},
+		{"900 words, 5 beats, half of the 10 minutes not watched", words(900), tool(5, 8, 600, 300), 200, false, true},
+		{"900 words, nothing watched", words(900), tool(0, 8, 600, 0), 200, false, false},
+		{"900 words, no typing record", words(900), nil, 200, false, false},
+		{"900 words on 5 beats, with the setting off", words(900), tool(5, 8, 600, 600), 0, false, false},
+		{"900 words on 5 beats while the computer saw 10 min of input", busy, tool(5, 8, 600, 600), 200, true, true},
+		{"a record that is not a prompt", event.Event{Kind: event.Typing, Words: 900}, tool(5, 8, 600, 600), 200, false, false},
+	} {
+		if not, measured := NotTypedInTool(c.e, c.in, c.wpm); not != c.not || measured != c.measured {
+			t.Errorf("%s: not typed %v (measured %v), want %v (%v)", c.name, not, measured, c.not, c.measured)
+		}
+	}
+	// the mark is evidence only: with the cut on, the count still goes by
+	// the computer's input, which here says "typed"
+	set := &Set{On: true, Pass: map[string]bool{"h": true}, Min: map[string]float64{"h": 15}, TypedWPM: 200, Plain: 5}
+	if m := set.Minutes(busy, false); m != 15*time.Minute {
+		t.Errorf("a prompt marked by the tool's input counted %v, want its 15 minutes", m)
+	}
+}

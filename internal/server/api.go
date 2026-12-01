@@ -19,6 +19,7 @@ import (
 
 	"seatime/internal/server/store"
 	"seatime/pkg/api"
+	"seatime/pkg/event"
 	"seatime/pkg/ledger"
 )
 
@@ -487,7 +488,8 @@ func (s *Server) handleSync(w http.ResponseWriter, r *http.Request) {
 	// own setting together: an older device, which keeps no prompt chain,
 	// sends checks and counts by them alone (promptchain.go)
 	resp := api.SyncResp{OK: true, ServerTime: now, PromptCheck: s.pol().PromptCheck && s.userCheckOn(ctx, user.ID), CheckTimeoutS: int(s.pol().Timeout.Seconds()),
-		CheckPeriods: s.combinedPeriods(ctx, user.ID), QueueDays: s.pol().QueueDays, RecountDays: s.pol().LateDays, EarlierPrompts: max(s.pol().Earlier, -1)}
+		CheckPeriods: s.combinedPeriods(ctx, user.ID), QueueDays: s.pol().QueueDays, RecountDays: s.pol().LateDays, EarlierPrompts: max(s.pol().Earlier, -1),
+		RecordFields: event.Fields}
 	if cr, err := s.chainResp(ctx, dev, user.ID); err != nil {
 		s.log.Error("prompt chain answer", "err", err)
 	} else {

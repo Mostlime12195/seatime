@@ -152,18 +152,38 @@ func openHookPipeline() (*store.Store, *emit.Pipeline, error) {
 	}
 	cfg := config.Load()
 	front := config.FrontOn(cfg, st.PromptCheckOn())
+	var chain []int // the tool's own window, once a prompt has read it
 	p.Presence = func() presence.Facts {
 		probe := presence.System(front)
 		if front {
 			// the tool's own window, by process ids only: the daemon
 			// checks every 5 s whether it is in front (front_slices)
 			ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-			if chain := probe.Chain(ctx); len(chain) > 0 {
+			if chain = probe.Chain(ctx); len(chain) > 0 {
 				_ = st.SetMeta(store.MetaFrontChain, store.JoinPIDs(chain))
 			}
 			cancel()
 		}
 		return emit.PresenceOf(context.Background(), probe)()
+	}
+	// where the tool takes its input: its own terminal, which the daemon
+	// then reads the last-input clock of; with no terminal, and the
+	// front-window check on, the window a prompt found (not looked for
+	// again at a session's start or an agent's stop). With neither, the
+	// daemon is not told and writes no typing record for the session.
+	p.Tool = func(harness, session string, at time.Time) {
+		q := daemon.ToolAsk{Harness: harness, Session: session}
+		if t, ok := presence.ToolTerminal(); ok {
+			q.TTY, q.Rdev, q.PID = t.Path, t.Rdev, t.PID
+		} else if len(chain) > 0 {
+			q.Chain = chain
+		} else {
+			return
+		}
+		if !at.IsZero() {
+			q.At = at.UnixMilli()
+		}
+		daemon.TellTool(cfg, q)
 	}
 	// how long the keyboard and mouse were in use before the prompt: the
 	// daemon has counted, the hook has only this moment

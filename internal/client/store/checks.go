@@ -406,6 +406,17 @@ func (s *Store) PromptCheckOn() bool {
 	return v == "1"
 }
 
+// MetaRecordFields holds the newest set of record fields the server said
+// it knows in its last sync answer (api.SyncResp.RecordFields).
+const MetaRecordFields = "record_fields"
+
+// RecordFields is that level (0: an older server, or no sync yet).
+func (s *Store) RecordFields() int {
+	v, _ := s.GetMeta(MetaRecordFields)
+	n, _ := strconv.Atoi(v)
+	return n
+}
+
 // MetaQueueDays and MetaRecountDays hold the server's limits (from the
 // last sync answer): how long a turn may wait for its check, and how far
 // back a late verdict may recount synced time.

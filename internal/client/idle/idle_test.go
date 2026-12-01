@@ -325,3 +325,43 @@ func TestLive(t *testing.T) {
 		t.Fatalf("live %+v, emitted %d", e, emitted)
 	}
 }
+
+// Every 5 s reading is passed on (Seen), after the front window was asked
+// for it. With no project active the front window is asked only where
+// that is cheap (FrontNear), and nothing of it is recorded: the idle
+// record carries no front slices for that time.
+func TestSeenAndFrontNear(t *testing.T) {
+	t0 := time.Date(2026, 11, 21, 10, 0, 0, 0, time.UTC)
+	now := t0
+	src := Func{N: "fake", F: func(context.Context) (time.Duration, error) { return 2 * time.Second, nil }}
+	var got []event.Event
+	var order []string
+	near := false
+	r := &Recorder{Src: src, Now: func() time.Time { return now }, Emit: func(e event.Event) error { got = append(got, e); return nil },
+		Active:    func() bool { return false },
+		Front:     func(context.Context) (bool, bool) { order = append(order, "front"); return true, true },
+		FrontNear: func() bool { return near },
+		Seen: func(at time.Time, idle time.Duration) {
+			if !at.Equal(now) || idle != 2*time.Second {
+				t.Errorf("seen %v %v at %v", at, idle, now)
+			}
+			order = append(order, "seen")
+		}}
+	r.Tick(context.Background())
+	step := func() {
+		now = now.Add(SliceEvery)
+		r.Fast(context.Background())
+	}
+	step() // someone is at the computer, no project active: the timer is read, the front window is not asked
+	near = true
+	step()
+	if want := []string{"seen", "front", "seen"}; len(order) != 3 || order[0] != want[0] || order[1] != want[1] || order[2] != want[2] {
+		t.Fatalf("order %v, want %v", order, want)
+	}
+	now = now.Add(time.Minute)
+	r.Tick(context.Background())
+	r.Flush()
+	if len(got) != 1 || len(got[0].FrontSlices) != 0 || len(got[0].InputSlices) != 0 {
+		t.Fatalf("records with no project active: %+v", got)
+	}
+}

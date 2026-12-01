@@ -111,7 +111,7 @@ After each sync, SeaTime sends the records that your local log gained since the 
 - `records.entries[].event.harness`: which AI tool or editor
 - `records.entries[].event.idle_src`: which idle timer was read (ioreg, win32...) on an idle record
 - `records.entries[].event.insertions`: lines added by a commit
-- `records.entries[].event.kind`: what happened: prompt, agent_start, agent_stop, tool, edit, commit, run, idle...
+- `records.entries[].event.kind`: what happened: prompt, agent_start, agent_stop, tool, edit, commit, run, idle, typing...
 - `records.entries[].event.lines`: lines in an editor heartbeat
 - `records.entries[].event.lineno`: the cursor's line number in an editor heartbeat (a number, never the line)
 - `records.entries[].event.cursorpos`: the cursor's column in an editor heartbeat (a number, never the text)
@@ -145,6 +145,13 @@ After each sync, SeaTime sends the records that your local log gained since the 
 - `records.entries[].event.other_stop_hook`: on a prompt, whether another hook that can re-prompt the agent is installed in the AI tool (yes or no, never which)
 - `records.entries[].event.queued_ms`: on a prompt you typed while the agent was still running, how long the AI tool held it before sending it (milliseconds, from the tool's own log; never the text)
 - `records.entries[].event.input_slices`: on an idle record, for each minute checked every 5 seconds while you worked on a project: the minute and twelve yes-or-no marks, one per 5 seconds, for whether there was keyboard or mouse input
+- `records.entries[].event.tool_input`: on a typing record, when keyboard or mouse input reached the AI tool itself since the session's typing record before it, an hour back at most (fields below). SeaTime writes one when input came, at most every 30 seconds for a session, and one at each prompt. Times and counts only, never which keys. No typing record is written where this cannot be measured
+- `records.entries[].event.tool_input.src`: how it was measured, a fixed phrase: terminal (the last-input clock of the terminal the tool runs in) or front window (the computer's input while the tool's own window was in front, only while the front-window check is on)
+- `records.entries[].event.tool_input.step_s`: how many seconds one beat stands for (8 or 5)
+- `records.entries[].event.tool_input.over_ms`: how long the time looked at was
+- `records.entries[].event.tool_input.watched_ms`: how much of that time SeaTime was reading the clock
+- `records.entries[].event.tool_input.beats`: the moments input was seen to reach the tool, each as whole seconds before the record's time (never which keys, how many, or what they wrote)
+- `records.entries[].event.tool_input.numbers`: more numbers about that input, by name. This version sends none. A value is always a number, never a key or text; each name is listed here when a version starts to send it
 - `records.entries[].event.front_slices`: on an idle record, only while the front-window check is on: for each minute checked every 5 seconds, the minute and twelve yes-or-no marks for whether the AI tool's own window was in front (never which program was)
 - `records.entries[].event.run`: on an agent stop, counts of what the run did (fields below)
 - `records.entries[].event.run.reads`: files the agent read (a count)

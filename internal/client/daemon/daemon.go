@@ -32,6 +32,7 @@ import (
 	"seatime/internal/client/spool"
 	"seatime/internal/client/store"
 	"seatime/internal/client/syncer"
+	"seatime/internal/client/toolinput"
 	"seatime/internal/client/update"
 	"seatime/internal/client/wakaproxy"
 	"seatime/pkg/event"
@@ -55,6 +56,8 @@ type Daemon struct {
 	Service bool
 	// Idle samples the OS idle timer once a minute (nil = idle.Default()).
 	Idle *idle.Recorder
+	// Tool reads each AI session's own input clock (nil = the system's).
+	Tool *toolinput.Watcher
 	// Exit replaces os.Exit (tests).
 	Exit func(code int)
 	// Probes overrides the canary's harness list (tests).
@@ -88,6 +91,7 @@ type Daemon struct {
 	// syncMu lets one sync run at a time: the loop's or "Send now"'s.
 	syncMu     sync.Mutex
 	trayTotals trayTotals
+	toolOnce   sync.Once
 }
 
 // ErrRestart is what Run returns when the daemon should start again on the
@@ -124,6 +128,7 @@ func (d *Daemon) Handler(cfg config.Config) http.Handler { return d.handler(cfg)
 func (d *Daemon) handler(cfg config.Config) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/seatime/input", d.handleInput)
+	mux.HandleFunc("/seatime/tool", d.handleTool)
 	mux.HandleFunc("/seatime/ping", func(w http.ResponseWriter, r *http.Request) {
 		var ms debugStats
 		ms.read()
@@ -193,6 +198,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if d.Idle.Front == nil {
 		d.Idle.Front = d.frontNow(cfg, presence.SystemWindows())
 	}
+	if d.Idle.Seen == nil {
+		d.Idle.Seen = d.tools().OSInput
+	}
+	if d.Idle.FrontNear == nil && presence.FrontCheap() {
+		d.Idle.FrontNear = d.tools().WantsFront
+	}
 	if d.Idle.Active == nil {
 		d.Idle.Active = d.projectActive
 	}
@@ -205,6 +216,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			go d.watch(ctx, a.Name(), w)
 		}
 	}
+	go d.toolLoop(ctx)
 	go d.gitLoop(ctx)
 	go d.spoolLoop(ctx)
 	go d.heldLoop(ctx)
@@ -583,20 +595,28 @@ func (d *Daemon) projectActive() bool {
 // tool's own window is in front: the front window's process is in the
 // chain the hook saved at the last prompt. ok is false when the check is
 // off, the OS cannot tell, or no prompt has named the tool's window yet.
+// The front window's process also goes to the sessions that are watched
+// through it (package toolinput).
 func (d *Daemon) frontNow(cfg config.Config, w presence.Windows) func(ctx context.Context) (bool, bool) {
 	return func(ctx context.Context) (bool, bool) {
+		tools := d.tools()
+		tools.Front(0)
 		if w == nil || !config.FrontOn(cfg, d.Store.PromptCheckOn()) {
 			return false, false
 		}
 		v, _ := d.Store.GetMeta(store.MetaFrontChain)
 		chain := store.SplitPIDs(v)
-		if len(chain) == 0 {
+		if len(chain) == 0 && !tools.WantsFront() {
 			return false, false
 		}
 		ctx, cancel := context.WithTimeout(ctx, time.Second)
 		defer cancel()
 		pid, err := w.FrontPID(ctx)
 		if err != nil || pid <= 0 {
+			return false, false
+		}
+		tools.Front(pid)
+		if len(chain) == 0 {
 			return false, false
 		}
 		return presence.InChain(pid, chain), true

@@ -27,6 +27,11 @@ const (
 	// or mouse input (NoInput). It is not activity: scoring paths that count
 	// activity drop it (WithoutFrames).
 	Idle Kind = "idle"
+	// Typing is written by the daemon while input reaches an AI tool's own
+	// terminal or window, at most every 30 s for a session, and once at each
+	// prompt: the session, and when the input came (ToolInput). Never which
+	// keys. It is evidence for a reviewer, not activity: no count reads it.
+	Typing Kind = "typing"
 	// ChainRestart is the first record of a local log that replaced a
 	// corrupt one: the chain continues from the last checkpoint sent to the
 	// server (PrevSeq), so nothing after the break is rejected. Note says why.
@@ -166,6 +171,9 @@ type Event struct {
 	// bits: bit i set when the AI tool's own window was in front at 5 s
 	// slice i]. A minute that is missing was not measured.
 	FrontSlices [][2]int64 `json:"front_slices,omitempty"`
+	// ToolInput, on a typing record: when input reached the AI tool itself
+	// since the session's typing record before it (toolinput.go).
+	ToolInput *ToolInput `json:"tool_input,omitempty"`
 
 	// Agent run facts, on an agent stop (the tool's and the
 	// repository's trails).

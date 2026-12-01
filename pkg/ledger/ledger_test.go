@@ -388,6 +388,35 @@ func TestIdleNeverChangesHours(t *testing.T) {
 	}
 }
 
+// Every example above with a typing record in each of its projects every
+// 30 s all day, under a session of its own and under the session the
+// examples use: the same minutes. A typing record is evidence, and no
+// count reads it.
+func TestTypingNeverChangesHours(t *testing.T) {
+	for _, ex := range examples {
+		l := ex.log()
+		projects := map[string]bool{}
+		for _, e := range l {
+			projects[e.Project] = true
+		}
+		for p := range projects {
+			for s := 0; s < 24*3600; s += 30 {
+				for _, sess := range []string{"s", "typing only"} {
+					l.add(event.Event{Kind: event.Typing, Harness: "claude-code", SessionID: sess, Project: p, TS: day.Add(time.Duration(s) * time.Second),
+						ToolInput: &event.ToolInput{Src: event.ToolTerminal, StepS: 8, OverMS: 30000, WatchedMS: 30000, Beats: []int{20, 12, 4}}})
+				}
+			}
+		}
+		wantMin(t, ex.name, count(l).Total, ex.min)
+		capped := func(l log) float64 {
+			return ComputeCap(l, day, day.Add(24*time.Hour), Cap{Minutes: func(event.Event) time.Duration { return 10 * time.Minute }}).Total
+		}
+		if with, without := capped(l), capped(ex.log()); math.Abs(with-without) > 1e-6 {
+			t.Errorf("%s, under the cap rule: %.2f min with typing records, %.2f without", ex.name, with/60, without/60)
+		}
+	}
+}
+
 // The known limits in docs/RULE.md, pinned at what they pay, so nobody
 // closes one with a quiet clause.
 func TestKnownLimits(t *testing.T) {

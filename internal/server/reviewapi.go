@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
 	"seatime/internal/server/store"
 	"seatime/pkg/api"
+	"seatime/pkg/audit"
 	"seatime/pkg/event"
 	"seatime/pkg/promptcheck"
 )
@@ -246,12 +248,24 @@ func (s *Server) reviewEvidence(ctx context.Context, u *store.User, p *store.Pro
 		if err != nil {
 			return nil, err
 		}
+		typing, err := s.typingOf(ctx, sg)
+		if err != nil {
+			return nil, err
+		}
+		prev := map[string]time.Time{} // each session's last prompt so far
 		for _, en := range b.Entries {
 			if en.Event == nil || (en.Event.Project != b.Project && !api.ProjectKeyMatches(en.Event.Project, b.Project)) {
 				continue // a bare leaf, or another project's record
 			}
-			rs.Records = append(rs.Records, s.reviewRecord(ctx, sg, en.Event, en.Path, sessions))
+			var before *event.ToolInput
+			if e := en.Event; e.Kind == event.Prompt && e.SessionID != "" {
+				k := e.Harness + "\x00" + e.SessionID
+				before = event.ToolInputBefore(typing[k], prev[k], e.TS)
+				prev[k] = e.TS
+			}
+			rs.Records = append(rs.Records, s.reviewRecord(ctx, sg, en.Event, en.Path, before, sessions))
 		}
+		rs.Records = withTyping(rs.Records, typing, sessions)
 		out.Segments = append(out.Segments, rs)
 	}
 	return out, nil
@@ -277,7 +291,10 @@ func (s *Server) segmentBundle(ctx context.Context, id string) (*api.Bundle, err
 // reviewRecord copies the fields of a record that a reviewer may see. The
 // copy is field by field on purpose: a field added to the record later
 // stays out until someone decides that it belongs here.
-func (s *Server) reviewRecord(ctx context.Context, sg *store.Segment, e *event.Event, path string, sessions map[string]int) api.ReviewRecord {
+//
+// before is the input that reached the AI tool before a prompt, as the
+// session's typing records give it (nil: not measured).
+func (s *Server) reviewRecord(ctx context.Context, sg *store.Segment, e *event.Event, path string, before *event.ToolInput, sessions map[string]int) api.ReviewRecord {
 	r := api.ReviewRecord{TS: e.TS, Kind: e.Kind, Harness: e.Harness, Model: e.Model,
 		Words: e.Words, New: e.New, QueuedMS: e.QueuedMS, InputBeforeMS: e.InputBeforeMS, TerminalIdleS: e.TerminalIdleS,
 		InputMS: e.InputMS, InputOverMS: e.InputOverMS, InputUnwatchedMS: e.InputUnwatchedMS,
@@ -290,14 +307,11 @@ func (s *Server) reviewRecord(ctx context.Context, sg *store.Segment, e *event.E
 		InputSlices: e.InputSlices, FrontSlices: e.FrontSlices, Backfilled: e.Backfilled}
 	pol := s.pol()
 	r.NotTyped = promptcheck.NotTyped(*e, pol.TypedWPM)
-	if e.SessionID != "" {
-		n, seen := sessions[e.SessionID]
-		if !seen {
-			n = len(sessions) + 1
-			sessions[e.SessionID] = n
-		}
-		r.Session = n
+	if e.Kind == event.Prompt {
+		r.ToolInput = before
+		r.NotTypedInTool, _ = promptcheck.NotTypedInTool(*e, before, pol.TypedWPM)
 	}
+	r.Session = sessionNo(sessions, e.SessionID)
 	if e.Kind == event.Prompt && e.CheckHash != "" {
 		if v, err := s.store.PromptVerdict(ctx, sg.DeviceID, e.CheckHash); err == nil && v != nil {
 			r.Check = &api.ReviewCheck{Pass: v.Pass, Kind: v.Kind, Minutes: v.Minutes, Labels: v.Labels, Skipped: v.Skipped, Rules: v.Rules, Model: v.Model}
@@ -311,4 +325,95 @@ func (s *Server) reviewRecord(ctx context.Context, sg *store.Segment, e *event.E
 		}
 	}
 	return r
+}
+
+// sessionNo is an AI session's number in an answer, from 1 (0: no session).
+func sessionNo(sessions map[string]int, id string) int {
+	if id == "" {
+		return 0
+	}
+	n, seen := sessions[id]
+	if !seen {
+		n = len(sessions) + 1
+		sessions[id] = n
+	}
+	return n
+}
+
+// typingOf reads the typing records a device sent for the time and project
+// of a stretch the server cut, by session (harness and session id), each
+// session's by time. They come straight from the device's records, so one
+// shows here as soon as the device has sent it, before the next count.
+//
+// As with the records that count (pkg/audit), one that was written after
+// the fact is left out: its time is more than audit.BackdateSlack before
+// the checkpoint the server already held when it was written, or more
+// than audit.ClockSkew after the first checkpoint that covers it.
+func (s *Server) typingOf(ctx context.Context, sg *store.Segment) (map[string][]event.Event, error) {
+	if !sg.Stream {
+		return nil, nil // a device that uploads its own segments writes none
+	}
+	rows, err := s.store.TypingRecords(ctx, sg.DeviceID, sg.RecKey, sg.Since, sg.Until)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	lo, hi := rows[0].Seq, rows[0].Seq
+	for _, r := range rows {
+		lo, hi = min(lo, r.Seq), max(hi, r.Seq)
+	}
+	cps, err := s.store.Checkpoints(ctx, sg.DeviceID, lo, hi)
+	if err != nil {
+		return nil, err
+	}
+	if c, err := s.store.CheckpointBefore(ctx, sg.DeviceID, lo); err == nil {
+		cps = append([]store.Checkpoint{*c}, cps...)
+	}
+	if c, err := s.store.FirstCheckpointFrom(ctx, sg.DeviceID, hi+1); err == nil {
+		cps = append(cps, *c)
+	}
+	out := map[string][]event.Event{}
+	for _, r := range rows {
+		var e event.Event
+		if json.Unmarshal([]byte(r.Data), &e) != nil || e.ToolInput == nil || e.SessionID == "" {
+			continue
+		}
+		i := sort.Search(len(cps), func(i int) bool { return cps[i].Seq >= r.Seq })
+		if i > 0 && e.TS.Before(cps[i-1].ServerTS.Add(-audit.BackdateSlack)) || i < len(cps) && e.TS.After(cps[i].ServerTS.Add(audit.ClockSkew)) {
+			continue
+		}
+		k := e.Harness + "\x00" + e.SessionID
+		out[k] = append(out[k], e)
+	}
+	return out, nil
+}
+
+// withTyping puts a stretch's typing records among its other records by
+// time, each before the first record that is not earlier than it, so a
+// prompt comes after the typing that led to it.
+func withTyping(recs []api.ReviewRecord, typing map[string][]event.Event, sessions map[string]int) []api.ReviewRecord {
+	var evs []event.Event
+	for _, es := range typing {
+		evs = append(evs, es...)
+	}
+	if len(evs) == 0 {
+		return recs
+	}
+	sort.Slice(evs, func(i, j int) bool {
+		if !evs[i].TS.Equal(evs[j].TS) {
+			return evs[i].TS.Before(evs[j].TS)
+		}
+		return evs[i].Harness+"\x00"+evs[i].SessionID < evs[j].Harness+"\x00"+evs[j].SessionID
+	})
+	var ts []api.ReviewRecord
+	for _, e := range evs {
+		ts = append(ts, api.ReviewRecord{TS: e.TS, Kind: e.Kind, Harness: e.Harness, Session: sessionNo(sessions, e.SessionID), ToolInput: e.ToolInput})
+	}
+	out := make([]api.ReviewRecord, 0, len(recs)+len(ts))
+	for _, r := range recs {
+		for len(ts) > 0 && !ts[0].TS.After(r.TS) {
+			out, ts = append(out, ts[0]), ts[1:]
+		}
+		out = append(out, r)
+	}
+	return append(out, ts...)
 }

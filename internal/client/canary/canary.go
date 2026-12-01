@@ -108,7 +108,8 @@ func Check(st *store.Store, home string, now time.Time, probes []Probe) ([]Silen
 	return out, nil
 }
 
-// lastHook is the newest non-backfilled event from harness since.
+// lastHook is the newest non-backfilled event from harness since. A typing
+// record is the daemon's own, not a hook's.
 func lastHook(st *store.Store, harness string, since time.Time) (time.Time, error) {
 	evs, err := st.Events(store.Query{Since: since, Desc: true, Limit: 2000})
 	if err != nil {
@@ -116,7 +117,7 @@ func lastHook(st *store.Store, harness string, since time.Time) (time.Time, erro
 	}
 	var last time.Time
 	for _, e := range evs {
-		if e.Harness == harness && !e.Backfilled && e.Extra[ExtraBackfilled] == nil && e.TS.After(last) {
+		if e.Harness == harness && e.Kind != event.Typing && !e.Backfilled && e.Extra[ExtraBackfilled] == nil && e.TS.After(last) {
 			last = e.TS
 		}
 	}

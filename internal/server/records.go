@@ -29,6 +29,11 @@ import (
 // that checkpoint, so what it holds is the chain the device committed to
 // while it worked.
 //
+// A typing record (event.Typing) is kept like any other, and read only by
+// the review API (reviewapi.go). No stretch is cut by one or reveals one:
+// in a stretch's bundle it is a bare leaf hash, so nothing that counts
+// ever reads it.
+//
 // The server counts from those records on its own clock (countLoop): at
 // every mark, by default each hour on the hour, it cuts each project's
 // records into stretches of work as a device used to (pkg/audit Split,
@@ -202,7 +207,7 @@ func (s *Server) readRecords(start string, entries []chain.Entry, cps []chain.Ch
 				if repoPath(en.Path) && e.Kind == event.Edit {
 					rec.Path = en.Path
 				}
-				if en.Seq > head && (dirty.IsZero() || rec.TS.Before(dirty)) {
+				if en.Seq > head && e.Kind != event.Typing && (dirty.IsZero() || rec.TS.Before(dirty)) {
 					dirty = rec.TS
 				}
 			}
@@ -697,7 +702,7 @@ func (s *Server) streamBundle(ctx context.Context, dev *store.Device, key string
 			break // a hole: the stretch ends with the run
 		}
 		en := chain.Entry{Seq: row.Seq, LeafHash: row.Leaf}
-		mine := row.Data != "" && (row.Project == key || row.Project == "" && row.Kind == string(event.Idle)) &&
+		mine := row.Data != "" && (row.Project == key || row.Project == "" && row.Kind == string(event.Idle)) && row.Kind != string(event.Typing) &&
 			!row.TS.Before(r.Since) && (r.Until.IsZero() || row.TS.Before(r.Until))
 		if mine {
 			var e event.Event

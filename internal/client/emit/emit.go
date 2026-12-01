@@ -38,6 +38,12 @@ type Pipeline struct {
 	// came since a time (idle.Recorder.InputSince); ok is false when it
 	// cannot say. Only the hook sets it, as Presence.
 	Input func(since time.Time) (in idle.Input, ok bool)
+	// Tool, when set, tells the daemon where the session's AI tool takes
+	// its input (its terminal, or its window) and, when at is set, that a
+	// prompt was sent at at (daemon.TellTool): the daemon then writes the
+	// session's typing record up to it. Only the hook sets it: it runs
+	// under the tool.
+	Tool func(harness, session string, at time.Time)
 	// Repo, when set, reads git's counts at an agent stop. Only the hook
 	// sets it: the daemon never opens a project folder (protected folders).
 	Repo func(root string) *event.GitFacts
@@ -316,10 +322,14 @@ func (p *Pipeline) emit(e event.Event, hold *holdMark, got *store.Held) (event.E
 		p.promptFacts(&e)
 		if got == nil { // a prompt that was kept back was measured then
 			p.inputFacts(&e, e.Project)
+			p.toolSeen(e, e.TS)
 		}
 		p.queuedFor(&e, typed)
 	case event.AgentStop:
 		p.stopFacts(&e, root)
+		p.toolSeen(e, time.Time{})
+	case event.SessionStart:
+		p.toolSeen(e, time.Time{})
 	}
 	if p.NoText {
 		p.dropText(&e)

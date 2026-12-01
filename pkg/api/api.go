@@ -139,6 +139,12 @@ type SyncResp struct {
 	// EarlierPrompts is how many earlier prompts that passed a check request
 	// should carry (setting prompt_check_earlier); -1 for none.
 	EarlierPrompts int `json:"earlier_prompts,omitempty"`
+	// RecordFields is the newest set of record fields this server knows
+	// (event.Fields). A device writes a newer field into its records only
+	// once the server has said it knows it: the chain commits to every
+	// field, so a record with a field the server does not know would not
+	// replay there. 0: an older server.
+	RecordFields int `json:"record_fields,omitempty"`
 	PromptChainResp
 }
 

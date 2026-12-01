@@ -91,7 +91,10 @@ type ReviewDevice struct {
 }
 
 // ReviewSegment is one checked stretch of the project's records from one
-// device. Minutes are what it was credited; Records are what was counted.
+// device. Minutes are what it was credited; Records are what was counted,
+// and among them, by time, the typing records the device sent for that
+// time (kind "typing"), which count nothing. Those are read from the
+// device's records as they are now, so one shows before the next count.
 type ReviewSegment struct {
 	ID       string    `json:"id"`
 	Device   int       `json:"device"`
@@ -134,10 +137,22 @@ type ReviewRecord struct {
 	InputOverMS      int64  `json:"input_over_ms,omitempty"`
 	InputUnwatchedMS int64  `json:"input_unwatched_ms,omitempty"`
 	NotTyped         bool   `json:"not_typed,omitempty"`
-	TerminalIdleS    *int   `json:"terminal_idle_s,omitempty"`
-	FrontWindow      string `json:"front_window,omitempty"`
-	SessionPrompts   int    `json:"session_prompts,omitempty"`
-	OtherStopHook    *bool  `json:"other_stop_hook,omitempty"`
+	// ToolInput is input that reached the AI tool itself (pkg/event
+	// ToolInput): which clock, its step, how long the time was and how
+	// much of it was watched, and the beats in seconds before the record.
+	// On a typing record it is the record's own: the time since the
+	// session's typing record before it. On a prompt the server joins it
+	// from the session's typing records since its previous prompt (an hour
+	// back at most); a prompt without it was not measured.
+	// NotTypedInTool: the prompt has more words than a person can type in
+	// those beats, by the same setting as NotTyped. A mark only: it never
+	// changes Check.Minutes.
+	ToolInput      *event.ToolInput `json:"tool_input,omitempty"`
+	NotTypedInTool bool             `json:"not_typed_in_tool,omitempty"`
+	TerminalIdleS  *int             `json:"terminal_idle_s,omitempty"`
+	FrontWindow    string           `json:"front_window,omitempty"`
+	SessionPrompts int              `json:"session_prompts,omitempty"`
+	OtherStopHook  *bool            `json:"other_stop_hook,omitempty"`
 
 	// a tool call or a hand edit
 	Tool          string `json:"tool,omitempty"`

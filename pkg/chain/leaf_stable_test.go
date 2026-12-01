@@ -93,3 +93,59 @@ func TestPresenceFieldsAreChained(t *testing.T) {
 		t.Fatal("a changed run fact still verifies")
 	}
 }
+
+// A typing record's tool input is in the leaf and replays after a JSON
+// round trip, with and without beats; a prompt keeps the leaf it had
+// before the field existed (the hash below was computed then).
+func TestTypingRecordIsChained(t *testing.T) {
+	ms := int64(2300)
+	p := event.Event{Seq: 8, TS: time.Date(2026, 9, 24, 9, 3, 0, 0, time.UTC), Kind: event.Prompt, Harness: "claude-code",
+		Project: "github.com/me/app", Words: 6, Canon: event.CanonPrivate, Presence: "input only", InputBeforeMS: &ms, InputMS: &ms, InputOverMS: 60000}
+	old, err := Leaf(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "799e17f930752e49d91345bd9697997706784e1fdcea36fd412f5b00acfc342a"; old != want {
+		t.Fatalf("leaf of a prompt with no tool input changed: %s, want %s", old, want)
+	}
+	for _, in := range []event.ToolInput{
+		{Src: event.ToolTerminal, StepS: 8, OverMS: 412000, WatchedMS: 412000, Beats: []int{95, 87, 79, 0}},
+		{Src: event.ToolFront, StepS: 5, OverMS: 30000},
+		// a later client's record, read by this version: a way of measuring
+		// and numbers it does not know replay as they came
+		{Src: "a later way", StepS: 5, OverMS: 30000, WatchedMS: 30000, Beats: []int{3}, Numbers: map[string]int64{"zeta": 4, "alpha": -1, "mid": 1 << 40}},
+	} {
+		e := event.Event{Seq: 8, TS: p.TS, Kind: event.Typing, Harness: "claude-code", SessionID: "s", Project: "github.com/me/app",
+			Canon: event.CanonKeyed, ToolInput: &in}
+		bare := e
+		bare.ToolInput = nil
+		old, _ := Leaf(bare)
+		head, err := Next(Genesis, e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if l, _ := Leaf(e); l == old {
+			t.Fatal("tool input not bound by the leaf")
+		}
+		b, _ := json.Marshal(Hide(e))
+		var got event.Event
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		cp := []Checkpoint{{Seq: e.Seq, Hash: head}}
+		if _, err := Verify(Genesis, []Entry{{Seq: e.Seq, Event: &got}}, cp); err != nil {
+			t.Fatalf("a typing record does not verify: %v", err)
+		}
+		got.ToolInput.Beats = append(got.ToolInput.Beats, 4)
+		if _, err := Verify(Genesis, []Entry{{Seq: e.Seq, Event: &got}}, cp); err == nil {
+			t.Fatal("an added beat still verifies")
+		}
+		if len(in.Numbers) > 0 {
+			got.ToolInput.Beats = got.ToolInput.Beats[:len(got.ToolInput.Beats)-1]
+			got.ToolInput.Numbers["alpha"]++
+			if _, err := Verify(Genesis, []Entry{{Seq: e.Seq, Event: &got}}, cp); err == nil {
+				t.Fatal("a changed number still verifies")
+			}
+		}
+	}
+}
