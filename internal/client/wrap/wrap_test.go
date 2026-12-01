@@ -76,7 +76,13 @@ func tool(mode string) {
 			}
 		}
 	}()
-	tty, _ := os.Readlink("/proc/self/fd/0")
+	tty, err := os.Readlink("/proc/self/fd/0")
+	if err != nil { // no /proc on macOS: the device is named after its number
+		var st unix.Stat_t
+		if unix.Fstat(0, &st) == nil {
+			tty = fmt.Sprintf("/dev/ttys%03d", unix.Minor(uint64(st.Rdev)))
+		}
+	}
 	fmt.Printf("<READY %s %s args=%d mark=%s>", size(), tty, len(os.Args)-1, os.Getenv(EnvMark))
 	buf := make([]byte, 4096)
 	for {
