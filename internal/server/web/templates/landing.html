@@ -5,7 +5,7 @@
   <div>
     <h1>SeaTime</h1>
     <p class="lead">An experimental time tracker for coding with AI.</p>
-    <p class="sub">Code by hand and your time counts the way that it does on Hackatime. Your time with AI tools counts too. {{if $c.CheckOn}}Each prompt that you send counts for up to {{$c.Most}} minutes, depending on how good it is.{{else}}Each new prompt counts for up to {{$c.Window}} minutes.{{end}} Time that an agent runs on its own does not count.</p>
+    <p class="sub">Code by hand and your time counts the way that it does on Hackatime. Your time with AI tools counts too. {{if $c.CheckOn}}How long a prompt counts depends on how much of your own thinking is in it.{{else}}Each new prompt counts for up to {{$c.Window}} minutes.{{end}} Time that an agent runs on its own does not count.</p>
     <p class="sub"><a href="{{.Data.Repo}}/blob/main/docs/RULE.md">Read the full rule</a></p>
     <p class="acts"><a class="btn" href="{{.Data.SignIn}}">Sign in with Hack Club</a><a class="btn alt" href="#start">Install</a></p>
   </div>

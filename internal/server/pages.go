@@ -48,15 +48,15 @@ func (s *Server) leaders(ctx context.Context, period string, n int) []store.Lead
 	return v.([]store.LeaderRow)
 }
 
-// countTerms are the numbers the landing page states, from the rule in
-// force: the agent's window after a heartbeat of yours (prompt check off),
-// or, with the check on, the most minutes a passing prompt can get.
+// countTerms are what the landing page states, from the rule in force: the
+// agent's window after a heartbeat of yours (prompt check off), or that the
+// check is on. With the check on the page gives no minutes: how long a
+// prompt counts is the check's answer for it (docs/RULE.md has the range).
 type countTerms struct {
 	Gap     string // Hackatime's gap between two heartbeats
 	Window  string
 	Words   int
 	CheckOn bool
-	Most    string // the most minutes any prompt can get
 	Idle    string // idle time that stops a prompt's clock
 }
 
@@ -66,7 +66,7 @@ func (s *Server) countTerms() countTerms {
 	if !p.PromptCheck || p.Rules == nil {
 		return c
 	}
-	c.CheckOn, c.Most = true, minNum(p.Rules.Longest().Minutes())
+	c.CheckOn = true
 	return c
 }
 

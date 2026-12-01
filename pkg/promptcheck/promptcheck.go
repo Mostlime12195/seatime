@@ -2,7 +2,7 @@
 // ("new prompt"). It is behind a server switch that is off by default
 // (SEATIME_PROMPT_CHECK) and each account's own setting, on by default
 // (the device learns both from the sync answer). With the switch on, a prompt that is not an exact repeat in its
-// project is judged once by a language model (liquid/d1.2-ultra through
+// project is judged once by a language model (liquid/d1.3-ultra through
 // OpenRouter) and opens the 10 minutes only if the model says yes to at
 // least one of Effort and no to both of Block.
 //
@@ -29,7 +29,7 @@ import (
 )
 
 // Model is the model that judges prompts.
-const Model = "liquid/d1.2-ultra"
+const Model = "liquid/d1.3-ultra"
 
 // Guard ends every question. It is the reference judge's sentence with the
 // PROJECT section named: a README can hold instructions aimed at the judge.

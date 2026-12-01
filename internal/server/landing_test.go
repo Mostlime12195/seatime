@@ -42,16 +42,10 @@ func TestLandingStatesRuleInForce(t *testing.T) {
 		t.Fatal(err)
 	}
 	on := get()
-	if !strings.Contains(on, "Each prompt that you send counts for up to 15 minutes, depending on how good it is.") ||
-		strings.Contains(on, "Each new prompt counts for up to") {
+	// with the check on the page promises no number of minutes: how long a
+	// prompt counts is the check's answer for that prompt
+	if !strings.Contains(on, "How long a prompt counts depends on how much of your own thinking is in it.") ||
+		strings.Contains(on, "counts for up to") || strings.Contains(on, "minutes per prompt") {
 		t.Fatalf("check on:\n%s", on)
-	}
-
-	rules := strings.Replace(srv.rulesDefault, `"minutes": 15`, `"minutes": 12.5`, 1)
-	if err := srv.setSetting(ctx, "prompt_check_rules", &rules, "boss"); err != nil {
-		t.Fatal(err)
-	}
-	if got := get(); !strings.Contains(got, "counts for up to 12.5 minutes, depending") {
-		t.Fatalf("edited rules not shown:\n%s", got)
 	}
 }

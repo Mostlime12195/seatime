@@ -257,7 +257,7 @@ func TestPromptCheckKeepsLabelsNotText(t *testing.T) {
 		t.Fatalf("long project facts: %d, state of %d bytes", code, len(j.states[len(j.states)-1]))
 	}
 	v, err := e.st.PromptVerdict(context.Background(), d.id, req.CheckHash)
-	if err != nil || !v.Pass || v.Kind != "big" || v.Model != "liquid/d1.2-ultra-test" || len(v.Labels) != len(testRules().Questions)-1 || !v.Labels["adds"] || v.Labels["again"] ||
+	if err != nil || !v.Pass || v.Kind != "big" || v.Model != promptcheck.Model+"-test" || len(v.Labels) != len(testRules().Questions)-1 || !v.Labels["adds"] || v.Labels["again"] ||
 		len(v.Skipped) != 1 || v.Skipped[0] != "unseen" || v.Minutes != 10 || v.Rules != testRules().ID() {
 		t.Fatalf("stored %+v %v", v, err)
 	}

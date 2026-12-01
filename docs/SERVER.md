@@ -128,7 +128,7 @@ the default. Secrets and addresses stay in the environment.
 | Setting | Env default | Default | What it does |
 |---|---|---|---|
 | `prompt_check` | `SEATIME_PROMPT_CHECK=1` | off | the prompt check's switch; each change is recorded as a rule period |
-| `prompt_check_models` | `SEATIME_PROMPT_CHECK_MODEL` | `liquid/d1.2-ultra` | judges, one per line, tried in order; a line may add an address from `SEATIME_PROMPT_CHECK_URL` |
+| `prompt_check_models` | `SEATIME_PROMPT_CHECK_MODEL` | `liquid/d1.3-ultra` | judges, one per line, tried in order; a line may add an address from `SEATIME_PROMPT_CHECK_URL` |
 | `prompt_check_rules` | `SEATIME_PROMPT_CHECK_RULES` (the JSON itself) or `SEATIME_PROMPT_CHECK_FILE` (a JSON file) | one plain question, 10 minutes | questions, effort/block/need, yes threshold, kinds with minutes, request caps (`pkg/promptcheck` Rules); each verdict records the rules ID and its minutes |
 | `prompt_check_budget_usd_day` | `SEATIME_PROMPT_CHECK_BUDGET_USD_DAY` | 25 | paid calls stop for the rest of the UTC day at this cost; checks wait |
 | `prompt_check_user_day` | `SEATIME_PROMPT_CHECK_USER_DAY` | 600 | paid calls per account per UTC day |
