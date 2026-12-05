@@ -9,12 +9,14 @@ import (
 // ---- the prompt chain (pkg/promptcheck chain.go) ----
 
 // POST /api/v1/prompt-hashes {PromptHashesReq} -> PromptHashesResp
-// A device sends the hash of every prompt it records as soon as it can,
-// with the check on or off, in chain order. Entries the server already
-// holds are skipped. When they do not continue the chain the server holds,
-// it answers 409 with its head: the device then relinks the entries the
-// server has not taken after that head (promptcheck.Relink) and sends
-// them again.
+// A device sends the hash of every prompt of a project it records as soon
+// as it can, with the check on or off, in chain order. Entries the server
+// already holds are skipped. When they do not continue the chain the
+// server holds, it answers 409 with its head: the device then relinks the
+// entries the server has not taken after that head (promptcheck.Relink)
+// and sends them again. The server never refuses a request for what one
+// entry holds: an entry it will never check (promptcheck.Uncheckable) is
+// taken and closed.
 type PromptHashesReq struct {
 	DeviceID string                   `json:"device_id"`
 	Entries  []promptcheck.ChainEntry `json:"entries"`
@@ -46,7 +48,8 @@ type PromptChainResp struct {
 	// their check, whatever the account's setting.
 	Pulls []PromptPull `json:"prompt_pulls,omitempty"`
 	// Closed are prompts the server closed without a verdict (their text
-	// did not match, or never came): they count as not passing.
+	// did not match or never came, or they will never be checked): they
+	// count as not passing.
 	Closed []ClosedPrompt `json:"closed_prompts,omitempty"`
 }
 
@@ -66,5 +69,5 @@ func (p PromptPull) Covers(project string, ts time.Time) bool {
 
 type ClosedPrompt struct {
 	Commit string `json:"commit"`
-	Status string `json:"status"` // "mismatch" or "missing"
+	Status string `json:"status"` // "mismatch", "missing", "no project" or "bad entry"
 }

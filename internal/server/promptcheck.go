@@ -129,6 +129,13 @@ func (s *Server) handlePromptCheck(w http.ResponseWriter, r *http.Request) {
 		case !req.PromptTS.IsZero() && !req.PromptTS.UTC().Truncate(time.Millisecond).Equal(row.TS):
 			refuse(422, "the prompt's time does not match its hash's")
 			return
+		case row.TS.After(s.now().Add(clockSkew)):
+			// its hash was taken with a time ahead of this clock (the
+			// device's runs fast, or did when it was sent): no prompt is
+			// checked before its time has come
+			w.Header().Set("Retry-After", "30")
+			jsonErr(w, 409, "the prompt's time has not come yet on the server's clock; the device tries again")
+			return
 		}
 		req.PromptTS = row.TS
 	} else if now := s.now(); req.PromptTS.After(now.Add(clockSkew)) || !req.PromptTS.IsZero() &&

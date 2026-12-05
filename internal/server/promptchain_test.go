@@ -1,10 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -112,10 +117,6 @@ func TestPromptHashChain(t *testing.T) {
 	if code, _ := d.pushHashes([]promptcheck.ChainEntry{moved}); code != 409 {
 		t.Fatalf("moved time: %d", code)
 	}
-	future, _ := chained(3, es[2].Link, "local:abc", time.Now().Add(time.Hour), "later")
-	if code, _ := d.pushHashes(future); code != 400 {
-		t.Fatalf("future: %d", code)
-	}
 	if code, r := d.pushHashes(next); code != 200 || r.Seq != 5 {
 		t.Fatalf("in order: %d %+v", code, r)
 	}
@@ -123,6 +124,293 @@ func TestPromptHashChain(t *testing.T) {
 	d2, _ := e.enroll("ada2")
 	if code, r := d2.pushHashes(es[:1]); code != 200 || r.Seq != 1 {
 		t.Fatalf("second device: %d %+v", code, r)
+	}
+}
+
+// No entry holds up the ones after it. The server takes every entry that
+// continues the chain: one it will never check (a prompt sent outside any
+// project, or an entry no SeaTime device makes) is closed at once, and one
+// whose time is ahead of the server's clock waits for its check until that
+// time has come. The prompts around them are checked as usual.
+func TestNoEntryHoldsUpTheRest(t *testing.T) {
+	j := &fakeJudge{p: passing()}
+	e, logs, _ := newCheckEnv(t, true, j)
+	d, _ := e.enroll("ada")
+	now := time.Now()
+	e.srv.SetClock(func() time.Time { return now })
+	t0 := now.Add(-time.Hour).UTC().Truncate(time.Millisecond)
+	type made struct {
+		promptcheck.ChainEntry
+		salt, text string
+	}
+	var ms []made
+	var es []promptcheck.ChainEntry
+	seq, link := int64(0), promptcheck.ChainGenesis
+	add := func(project string, ts time.Time, text string, change func(*promptcheck.ChainEntry)) {
+		salt := promptcheck.NewSalt()
+		en := promptcheck.ChainEntry{Seq: seq + 1, TS: ts, Project: project, Commit: promptcheck.Hash(salt, text)}
+		if change != nil {
+			change(&en)
+		}
+		en.Link = promptcheck.ChainLink(link, en)
+		ms, es = append(ms, made{en, salt, text}), append(es, en)
+		seq, link = en.Seq, en.Link
+	}
+	add("local:abc", t0, "PROMPT-CANARY one", nil)
+	add("", t0.Add(time.Second), "PROMPT-CANARY sent outside any project", nil)
+	add("local:abc", t0.Add(2*time.Second), "PROMPT-CANARY three", nil)
+	add("local:abc", t0.Add(3*time.Second), "", func(en *promptcheck.ChainEntry) { en.Commit = "not a hash" })
+	add(strings.Repeat("p", promptcheck.MaxProjectKey+1), t0.Add(4*time.Second), "PROMPT-CANARY five", nil)
+	add("local:abc", time.Time{}, "PROMPT-CANARY six", nil)
+	add("local:abc", now.Add(time.Hour).UTC().Truncate(time.Millisecond), "PROMPT-CANARY sent with the clock an hour ahead", nil)
+	add("local:abc", t0.Add(7*time.Second), "PROMPT-CANARY eight", nil)
+
+	code, r := d.pushHashes(es)
+	if code != 200 || r.Taken != len(es) || r.Seq != seq || r.Link != link {
+		t.Fatalf("push: %d %+v", code, r)
+	}
+	if code, r := d.pushHashes(es); code != 200 || r.Taken != 0 || r.Seq != seq {
+		t.Fatalf("retry: %d %+v", code, r)
+	}
+	ctx := context.Background()
+	status := func(i int) string {
+		t.Helper()
+		row, err := e.st.PromptChainEntry(ctx, d.id, ms[i].Commit)
+		if err != nil {
+			t.Fatalf("entry %d: %v", i+1, err)
+		}
+		return row.Status
+	}
+	if st := status(1); st != store.ChainNoProject {
+		t.Fatalf("the prompt outside any project: status %q", st)
+	}
+	if row, _ := e.st.PromptChainEntry(ctx, d.id, ms[4].Commit); row == nil || row.Status != store.ChainBadEntry || row.Project != "" {
+		t.Fatalf("the entry with a project key too long: %+v", row)
+	}
+	if st := status(5); st != store.ChainBadEntry {
+		t.Fatalf("the entry with no time: status %q", st)
+	}
+	for _, i := range []int{0, 2, 6, 7} {
+		if st := status(i); st != store.ChainOpen {
+			t.Fatalf("entry %d is closed: %q", i+1, st)
+		}
+	}
+	if from, _ := e.st.ChainFrom(ctx, d.id); !from.Equal(t0) {
+		t.Fatalf("the chain starts at %v, not at its first prompt", from)
+	}
+	check := func(i int) int {
+		code, _ := e.apiDo("POST", "/api/v1/prompt-check", d.token, chainedReq(d, ms[i].ChainEntry, ms[i].salt, ms[i].text))
+		return code
+	}
+	// the prompts around them are judged, each at its own time
+	for _, i := range []int{0, 2, 7} {
+		if code := check(i); code != 200 {
+			t.Fatalf("check of entry %d: %d", i+1, code)
+		}
+	}
+	if ps, _ := e.st.PassingPrompts(ctx, d.id, t0, t0.Add(time.Minute)); len(ps) != 3 || !ps[2].TS.Equal(ms[7].TS) {
+		t.Fatalf("passing prompts: %+v", ps)
+	}
+	// the closed ones are answered without a judge call, for good
+	for _, i := range []int{1, 4, 5} {
+		if code := check(i); code != 422 {
+			t.Fatalf("check of closed entry %d: %d", i+1, code)
+		}
+	}
+	// the one from the future waits, then is judged
+	if code := check(6); code != 409 || j.calls != 3 {
+		t.Fatalf("check before its time: %d, %d judge calls", code, j.calls)
+	}
+	now = now.Add(time.Hour)
+	if code := check(6); code != 200 || j.calls != 4 {
+		t.Fatalf("check at its time: %d, %d judge calls", code, j.calls)
+	}
+	// the device hears which were closed (never the one with no hash)
+	closed := map[string]string{}
+	for _, c := range syncResp(t, d, 1).Closed {
+		closed[c.Commit] = c.Status
+	}
+	if len(closed) != 3 || closed[ms[1].Commit] != store.ChainNoProject || closed[ms[4].Commit] != store.ChainBadEntry || closed[ms[5].Commit] != store.ChainBadEntry {
+		t.Fatalf("closed: %v", closed)
+	}
+	// and the log says why, without anything the device sent
+	if l := logs.String(); !strings.Contains(l, `why="no project"`) || !strings.Contains(l, `why="bad entry"`) || strings.Contains(l, "PROMPT-CANARY") || strings.Contains(l, "not a hash") {
+		t.Fatalf("log:\n%s", l)
+	}
+}
+
+// A request that is refused as a whole says why in the log.
+func TestPromptHashesRefusalIsLogged(t *testing.T) {
+	e, logs, _ := newCheckEnv(t, true, &fakeJudge{p: passing()})
+	d, _ := e.enroll("ada")
+	if code, _ := e.apiDo("POST", "/api/v1/prompt-hashes", d.token, map[string]any{"device_id": d.id, "entries": "none"}); code != 400 {
+		t.Fatal(code)
+	}
+	if l := logs.String(); !strings.Contains(l, "prompt hashes refused") || !strings.Contains(l, `why="bad request"`) {
+		t.Fatalf("log:\n%s", l)
+	}
+}
+
+// The state a device up to v0.1.18 got into, with the real device code. It
+// chained a prompt sent in a session with no project; the server refused
+// every batch that held that entry, so no later hash arrived and no later
+// prompt was checked: the device asked every few seconds, for good. Against
+// the server's old rule the device stays stuck. Against this server the
+// same device, unchanged, sends everything, the prompts that waited are
+// checked at their own times, and nothing is left to ask for.
+func TestStuckDeviceRecovers(t *testing.T) {
+	j := &fakeJudge{p: passing()}
+	e, _, _ := newCheckEnv(t, true, j)
+	d, _ := e.enroll("ada")
+	home := t.TempDir()
+	t.Setenv("SEATIME_HOME", filepath.Join(home, "data"))
+	proj := filepath.Join(home, "zorblax")
+	os.MkdirAll(proj, 0o755)
+	st, err := clientstore.Open(filepath.Join(home, "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	p := emit.New(st, home)
+	p.Snap = func(string) *promptcheck.Snapshot { return &promptcheck.Snapshot{} }
+	var waited time.Duration // how long the device has waited between its rounds
+	device := func(server string) *syncer.Syncer {
+		return &syncer.Syncer{Store: st, Version: "test", Now: func() time.Time { return time.Now().Add(waited) },
+			Auth: &config.Auth{Token: d.token, DeviceID: d.id, Server: server,
+				PrivateKey: base64.StdEncoding.EncodeToString(d.priv), PublicKey: base64.StdEncoding.EncodeToString(d.pub)}}
+	}
+	ctx := context.Background()
+	turn := func(text string) event.Event {
+		t.Helper()
+		ev, err := p.EmitEvent(event.Event{Kind: event.Prompt, Text: text, Harness: "claude-code", CWD: proj, SessionID: "s1"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := p.EmitEvent(event.Event{Kind: event.AgentStop, Harness: "claude-code", CWD: proj, SessionID: "s1"}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(3 * time.Millisecond)
+		return ev
+	}
+
+	// the server as it was: one entry with no project refuses the request
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/prompt-hashes" {
+			body, _ := io.ReadAll(r.Body)
+			var req api.PromptHashesReq
+			json.Unmarshal(body, &req)
+			for _, en := range req.Entries {
+				if en.Project == "" {
+					jsonErr(w, 400, fmt.Sprintf("entry %d: bad project", en.Seq))
+					return
+				}
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		e.srv.Handler().ServeHTTP(w, r)
+	}))
+	t.Cleanup(old.Close)
+	stuck, fixed := device(old.URL), device(e.ts.URL)
+
+	// two prompts before it happened: sent and checked
+	turn("PROMPT-CANARY make the zorblax counter purple")
+	turn("PROMPT-CANARY and make it bounce when it hits ten")
+	if _, err := stuck.SyncOnce(ctx); err != nil { // learns the server takes hashes
+		t.Fatal(err)
+	}
+	if n, err := stuck.PushHashes(ctx); n != 2 || err != nil {
+		t.Fatalf("before: %d hashes sent, %v", n, err)
+	}
+	if n, err := stuck.CheckOnce(ctx); n != 2 || err != nil {
+		t.Fatalf("before: %d checked, %v", n, err)
+	}
+	// the prompt with no project, chained as v0.1.18 chained it
+	lost := checks.NewText("PROMPT-CANARY asked in a folder that is no project", false)
+	id, err := st.OpenTurn(clientstore.CheckTurn{Session: "s0", PromptTS: time.Now().UTC(), CheckHash: lost.Hash, Salt: lost.Salt, Prompt: lost.Text}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CloseTurn(id, "", checks.NotSeen, 0, 0, false, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(3 * time.Millisecond)
+	// and the work after it
+	c := turn("PROMPT-CANARY show the count in the title too")
+	dd := turn("PROMPT-CANARY keep the count when the page reloads")
+
+	// stuck: round after round the hashes are refused and no check goes through
+	for round := 0; round < 3; round++ {
+		if n, err := stuck.PushHashes(ctx); n != 0 || err == nil || !strings.Contains(err.Error(), "400") {
+			t.Fatalf("round %d: the old server took %d hashes: %v", round, n, err)
+		}
+		if n, err := stuck.CheckOnce(ctx); n != 0 || err == nil || !strings.Contains(err.Error(), "409") {
+			t.Fatalf("round %d: %d checked: %v", round, n, err)
+		}
+		waited += time.Minute // a refused check is tried again after 30 seconds
+	}
+	if es, _ := st.UnsentChain(10); len(es) != 3 || es[0].Project != "" {
+		t.Fatalf("unsent: %+v", es)
+	}
+	if q, _ := st.QueuedChecks(); q != 3 || j.calls != 2 {
+		t.Fatalf("%d queued, %d judge calls", q, j.calls)
+	}
+	if seq, _, _ := e.st.PromptChainHead(ctx, d.id); seq != 2 {
+		t.Fatalf("server chain: %d", seq)
+	}
+
+	// the same device against this server
+	if n, err := fixed.PushHashes(ctx); n != 3 || err != nil {
+		t.Fatalf("push: %d %v", n, err)
+	}
+	if n, err := fixed.PushHashes(ctx); n != 0 || err != nil {
+		t.Fatalf("second push: %d %v", n, err)
+	}
+	if _, err := fixed.CheckOnce(ctx); err != nil {
+		t.Fatalf("checks: %v", err)
+	}
+	if q, _ := st.QueuedChecks(); q != 0 || j.calls != 4 {
+		t.Fatalf("after: %d queued, %d judge calls (the two prompts that waited, not the one with no project)", q, j.calls)
+	}
+	// the prompts that waited have their verdicts at their own times, where
+	// the count reads them, as if they had been checked when they were sent
+	for _, ev := range []event.Event{c, dd} {
+		v, err := e.st.PromptVerdict(ctx, d.id, ev.CheckHash)
+		if err != nil || !v.Pass {
+			t.Fatalf("verdict of a prompt that waited: %+v %v", v, err)
+		}
+		at := ev.TS.UTC().Truncate(time.Millisecond)
+		if ps, _ := e.st.PassingPrompts(ctx, d.id, at, at.Add(time.Millisecond)); len(ps) != 1 {
+			t.Fatalf("no passing prompt at %v", at)
+		}
+	}
+	// the prompt with no project: closed on the server, never judged, done on the device
+	if row, err := e.st.PromptChainEntry(ctx, d.id, lost.Hash); err != nil || row.Status != store.ChainNoProject {
+		t.Fatalf("the entry with no project: %+v %v", row, err)
+	}
+	if _, err := e.st.PromptVerdict(ctx, d.id, lost.Hash); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the prompt with no project has a verdict: %v", err)
+	}
+	// nothing left to ask for: the next rounds send nothing
+	waited = 0
+	if _, err := fixed.SyncOnce(ctx); err != nil {
+		t.Fatal(err)
+	}
+	calls := j.calls
+	waited = time.Hour
+	if n, err := fixed.PushHashes(ctx); n != 0 || err != nil {
+		t.Fatalf("later push: %d %v", n, err)
+	}
+	if n, err := fixed.CheckOnce(ctx); n != 0 || err != nil || j.calls != calls {
+		t.Fatalf("later checks: %d %v", n, err)
+	}
+	// and work goes on as before
+	turn("PROMPT-CANARY one more, after it recovered")
+	turn("PROMPT-CANARY and the last")
+	if n, err := fixed.PushHashes(ctx); n != 2 || err != nil {
+		t.Fatalf("push after: %d %v", n, err)
+	}
+	if n, err := fixed.CheckOnce(ctx); n != 2 || err != nil {
+		t.Fatalf("checks after: %d %v", n, err)
 	}
 }
 

@@ -13,11 +13,15 @@ import (
 // check setting, and the server's requests for saved prompts. Hashes,
 // times and project keys only: no prompt text is ever stored here.
 
-// Chain statuses: open, the text sent did not match, never sent in time.
+// Chain statuses: open, the text sent did not match, never sent in time,
+// and the two an entry is closed with the moment it is taken because it
+// will never be checked (promptcheck.Uncheckable).
 const (
-	ChainOpen     = ""
-	ChainMismatch = "mismatch"
-	ChainMissing  = "missing"
+	ChainOpen      = ""
+	ChainMismatch  = "mismatch"
+	ChainMissing   = "missing"
+	ChainNoProject = promptcheck.NoProject
+	ChainBadEntry  = promptcheck.BadEntry
 )
 
 // ChainRow is one stored entry of a device's prompt chain.
@@ -48,7 +52,10 @@ type PromptChain interface {
 	// AddPromptChain appends es to a device's chain after checking that they
 	// continue it (promptcheck.VerifyChain). Entries the server already
 	// holds with the same link are skipped. ErrConflict when they do not
-	// continue it; nothing is stored then.
+	// continue it; nothing is stored then. An entry that will never be
+	// checked (promptcheck.Uncheckable) is stored closed, with that as its
+	// status, and without what is wrong with it: a prompt hash that is not
+	// one, or a project key that is too long, is left empty.
 	AddPromptChain(ctx context.Context, deviceID string, es []promptcheck.ChainEntry, received time.Time) (taken int, err error)
 	// PromptChainEntry is a device's entry for a prompt hash; ErrNotFound if none.
 	PromptChainEntry(ctx context.Context, deviceID, commit string) (*ChainRow, error)
@@ -109,11 +116,18 @@ func (s *DB) AddPromptChain(ctx context.Context, deviceID string, es []promptche
 			es = es[1:]
 		}
 		if err := promptcheck.VerifyChain(seq, link, es); err != nil {
-			return errors.Join(ErrConflict, err) // the handler checked each entry's shape
+			return errors.Join(ErrConflict, err)
 		}
 		for _, e := range es {
-			if _, err := tx.ExecContext(ctx, `INSERT INTO prompt_chain(device_id,seq,ts,project_key,commit_hash,rep,link,received) VALUES(?,?,?,?,?,?,?,?)`,
-				deviceID, e.Seq, e.TS.UnixMilli(), e.Project, e.Commit, b2i(e.Repeat), e.Link, received.UnixMilli()); err != nil {
+			status, commit, project := promptcheck.Uncheckable(e), e.Commit, e.Project
+			if !promptcheck.IsHash(commit) {
+				commit = ""
+			}
+			if len(project) > promptcheck.MaxProjectKey {
+				project = ""
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO prompt_chain(device_id,seq,ts,project_key,commit_hash,rep,link,received,status) VALUES(?,?,?,?,?,?,?,?,?)`,
+				deviceID, e.Seq, e.TS.UnixMilli(), project, commit, b2i(e.Repeat), e.Link, received.UnixMilli(), status); err != nil {
 				return err
 			}
 			taken++
@@ -141,7 +155,8 @@ func (s *DB) PromptChainEntry(ctx context.Context, deviceID, commit string) (*Ch
 
 func (s *DB) ChainFrom(ctx context.Context, deviceID string) (time.Time, error) {
 	var ms sql.NullInt64
-	if err := s.row(ctx, `SELECT MIN(ts) FROM prompt_chain WHERE device_id=?`, deviceID).Scan(&ms); err != nil || !ms.Valid {
+	// (not a bad entry's: it may have no time at all)
+	if err := s.row(ctx, `SELECT MIN(ts) FROM prompt_chain WHERE device_id=? AND status<>?`, deviceID, ChainBadEntry).Scan(&ms); err != nil || !ms.Valid {
 		return time.Time{}, err
 	}
 	return time.UnixMilli(ms.Int64).UTC(), nil
@@ -162,7 +177,7 @@ func (s *DB) SetChainStatus(ctx context.Context, deviceID, commit, status string
 }
 
 func (s *DB) ClosedPrompts(ctx context.Context, deviceID string, limit int) (map[string]string, error) {
-	rows, err := s.rows(ctx, `SELECT commit_hash,status FROM prompt_chain WHERE device_id=? AND status<>'' ORDER BY seq DESC LIMIT ?`, deviceID, limit)
+	rows, err := s.rows(ctx, `SELECT commit_hash,status FROM prompt_chain WHERE device_id=? AND status<>'' AND commit_hash<>'' ORDER BY seq DESC LIMIT ?`, deviceID, limit)
 	if err != nil {
 		return nil, err
 	}

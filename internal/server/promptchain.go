@@ -27,7 +27,14 @@ import (
 // (a pull, e.g. for one project when it is shipped): the device sends them
 // for their check on its next sync, whatever the setting.
 
-// handlePromptHashes takes a device's new prompt chain entries.
+// handlePromptHashes takes a device's new prompt chain entries. Every
+// entry that continues the device's chain is taken, whatever it holds, so
+// that no entry can hold up those after it: one that will never be checked
+// (promptcheck.Uncheckable: a prompt sent outside any project, or an entry
+// no SeaTime device makes) is closed at once, and one whose time is ahead
+// of this server's clock waits for its check until that time has come
+// (handlePromptCheck). A request is refused as a whole only when it cannot
+// be read, is too long, or does not continue the chain.
 func (s *Server) handlePromptHashes(w http.ResponseWriter, r *http.Request) {
 	dev, _, ok := s.authDevice(w, r)
 	if !ok {
@@ -46,27 +53,16 @@ func (s *Server) handlePromptHashes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.DeviceID != dev.ID {
-		jsonErr(w, 403, "device_id does not match token")
+		refuse(403, "device_id does not match token")
 		return
 	}
 	if len(req.Entries) > api.MaxPromptHashes {
-		jsonErr(w, 413, fmt.Sprintf("at most %d entries a request", api.MaxPromptHashes))
+		refuse(413, fmt.Sprintf("at most %d entries a request", api.MaxPromptHashes))
 		return
 	}
 	now := s.now()
 	for i := range req.Entries {
 		e := &req.Entries[i]
-		switch {
-		case !hex64.MatchString(e.Commit) || !hex64.MatchString(e.Link):
-			refuse(400, fmt.Sprintf("entry %d: bad hash", e.Seq))
-			return
-		case e.Project == "" || len(e.Project) > 300:
-			refuse(400, fmt.Sprintf("entry %d: bad project (%d characters)", e.Seq, len(e.Project)))
-			return
-		case e.TS.IsZero() || e.TS.After(now.Add(clockSkew)):
-			refuse(400, fmt.Sprintf("entry %d: bad time", e.Seq))
-			return
-		}
 		e.TS = e.TS.UTC().Truncate(time.Millisecond)
 	}
 	ctx := r.Context()
@@ -84,9 +80,15 @@ func (s *Server) handlePromptHashes(w http.ResponseWriter, r *http.Request) {
 	}
 	resp := api.PromptHashesResp{Seq: seq, Link: link, Taken: taken}
 	if err != nil {
-		s.log.Warn("prompt chain break", "device", dev.ID, "head", seq)
+		s.log.Warn("prompt chain break", "device", dev.ID, "head", seq, "entries", len(req.Entries))
 		jsonOut(w, 409, resp)
 		return
+	}
+	// the entries just taken are the last taken of the request
+	for _, e := range req.Entries[len(req.Entries)-taken:] {
+		if why := promptcheck.Uncheckable(e); why != "" {
+			s.log.Warn("prompt hash taken and closed: it will not be checked", "device", dev.ID, "seq", e.Seq, "why", why)
+		}
 	}
 	jsonOut(w, 200, resp)
 }

@@ -75,24 +75,49 @@ var ErrChainBreak = errors.New("the prompt hashes do not continue this device's 
 
 // VerifyChain checks that es continue a chain whose last entry is seq
 // with Link prev: consecutive seqs, each Link recomputed from the one
-// before, and fields of the right shape.
+// before. It says nothing about whether an entry can be checked
+// (Uncheckable): an entry is part of the chain whatever it holds, so that
+// one the server has no use for never holds up those after it.
 func VerifyChain(seq int64, prev string, es []ChainEntry) error {
 	for _, e := range es {
 		switch {
 		case e.Seq != seq+1:
 			return fmt.Errorf("%w: entry %d follows %d", ErrChainBreak, e.Seq, seq)
-		case !hexHash.MatchString(e.Commit):
-			return fmt.Errorf("entry %d: bad commit", e.Seq)
-		case e.Project == "" || len(e.Project) > 300:
-			return fmt.Errorf("entry %d: bad project", e.Seq)
-		case e.TS.IsZero():
-			return fmt.Errorf("entry %d: no time", e.Seq)
 		case e.Link != ChainLink(prev, e):
 			return fmt.Errorf("%w: entry %d has the wrong link", ErrChainBreak, e.Seq)
 		}
 		seq, prev = e.Seq, e.Link
 	}
 	return nil
+}
+
+// Why an entry that continues its chain is never checked.
+const (
+	// NoProject: the prompt was sent outside any project. No count reads
+	// it, so there is nothing a check could decide.
+	NoProject = "no project"
+	// BadEntry: no prompt hash, no time, or a project key too long. No
+	// SeaTime device makes one.
+	BadEntry = "bad entry"
+)
+
+// MaxProjectKey is the longest project key an entry may name.
+const MaxProjectKey = 300
+
+// IsHash reports whether s reads as a prompt hash or a Link.
+func IsHash(s string) bool { return hexHash.MatchString(s) }
+
+// Uncheckable says why an entry will never be checked (NoProject,
+// BadEntry), or "" when nothing is wrong with it. The server takes such an
+// entry all the same and closes it at once.
+func Uncheckable(e ChainEntry) string {
+	switch {
+	case !IsHash(e.Commit) || e.TS.IsZero() || len(e.Project) > MaxProjectKey:
+		return BadEntry
+	case e.Project == "":
+		return NoProject
+	}
+	return ""
 }
 
 // Relink renumbers es to follow the entry seq with Link prev and
