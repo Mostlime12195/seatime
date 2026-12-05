@@ -34,8 +34,15 @@ func (s *Server) handlePromptHashes(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req api.PromptHashesReq
+	// refuse answers a request that is not taken and says why in the log:
+	// the request line alone cannot tell one refusal from another. The
+	// reason is the server's own words, never anything from the request.
+	refuse := func(code int, msg string) {
+		s.log.Warn("prompt hashes refused", "device", dev.ID, "status", code, "why", msg, "entries", len(req.Entries))
+		jsonErr(w, code, msg)
+	}
 	if err := decodeBody(w, r, &req, 1<<20, 2<<20); err != nil {
-		jsonErr(w, 400, "bad request")
+		refuse(400, "bad request") // the decoder's message can quote the body
 		return
 	}
 	if req.DeviceID != dev.ID {
@@ -51,13 +58,13 @@ func (s *Server) handlePromptHashes(w http.ResponseWriter, r *http.Request) {
 		e := &req.Entries[i]
 		switch {
 		case !hex64.MatchString(e.Commit) || !hex64.MatchString(e.Link):
-			jsonErr(w, 400, fmt.Sprintf("entry %d: bad hash", e.Seq))
+			refuse(400, fmt.Sprintf("entry %d: bad hash", e.Seq))
 			return
 		case e.Project == "" || len(e.Project) > 300:
-			jsonErr(w, 400, fmt.Sprintf("entry %d: bad project", e.Seq))
+			refuse(400, fmt.Sprintf("entry %d: bad project (%d characters)", e.Seq, len(e.Project)))
 			return
 		case e.TS.IsZero() || e.TS.After(now.Add(clockSkew)):
-			jsonErr(w, 400, fmt.Sprintf("entry %d: bad time", e.Seq))
+			refuse(400, fmt.Sprintf("entry %d: bad time", e.Seq))
 			return
 		}
 		e.TS = e.TS.UTC().Truncate(time.Millisecond)
