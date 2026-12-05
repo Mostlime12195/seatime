@@ -18,8 +18,9 @@ import (
 // leaves the machine except inside a check request, and a prompt's text
 // is never dropped. A turn is "open" until it ends, then "queued" (a new
 // prompt, waiting to be sent) or "context" (a repeat, or a prompt sent
-// outside any project: never sent on its own), then "done". check_verdicts holds the answers by prompt hash, and
-// prompt_chain every prompt's hash in chain order (chain.go).
+// outside any project: never sent on its own), then "done". check_verdicts
+// holds the answers by prompt hash, and prompt_chain the hash of every
+// prompt of a project in chain order (chain.go).
 const checkSchema = `
 CREATE TABLE IF NOT EXISTS check_turns(
   id         INTEGER PRIMARY KEY,
