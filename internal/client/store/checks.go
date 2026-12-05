@@ -17,8 +17,8 @@ import (
 // account turns the check back on, or the server asks for it). It never
 // leaves the machine except inside a check request, and a prompt's text
 // is never dropped. A turn is "open" until it ends, then "queued" (a new
-// prompt, waiting to be sent) or "context" (a repeat: never sent on its
-// own), then "done". check_verdicts holds the answers by prompt hash, and
+// prompt, waiting to be sent) or "context" (a repeat, or a prompt sent
+// outside any project: never sent on its own), then "done". check_verdicts holds the answers by prompt hash, and
 // prompt_chain every prompt's hash in chain order (chain.go).
 const checkSchema = `
 CREATE TABLE IF NOT EXISTS check_turns(
@@ -147,7 +147,10 @@ func scanTurn(sc interface{ Scan(...any) error }) (CheckTurn, error) {
 
 // OpenTurn records a new turn (state open) and, when it has a prompt
 // hash, the prompt's chain entry after the device's last (project is the
-// server key the chain names), in one transaction.
+// server key the chain names), in one transaction. A prompt sent outside
+// any project (project "") is kept like any other but gets no chain entry:
+// no count reads it, so it is never checked, and the chain is of the
+// prompts that can be.
 func (s *Store) OpenTurn(t CheckTurn, project string) (int64, error) {
 	start := ""
 	if t.Start != nil {
@@ -179,7 +182,7 @@ func (s *Store) OpenTurn(t CheckTurn, project string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	if t.CheckHash != "" {
+	if t.CheckHash != "" && project != "" {
 		seq, link := int64(0), promptcheck.ChainGenesis
 		if err := tx.QueryRow(`SELECT seq,link FROM prompt_chain ORDER BY seq DESC LIMIT 1`).Scan(&seq, &link); err != nil && err != sql.ErrNoRows {
 			return 0, err
@@ -209,14 +212,15 @@ func (s *Store) LastTurn(session string) (*CheckTurn, error) {
 // CloseTurn ends a turn: the reply (empty when interrupted), the change
 // excerpt, git's logged counts and when the AI stopped (zero when it did
 // not). The start snapshot is dropped. A new prompt's turn is queued for
-// its check; a repeat stays as context.
+// its check; a repeat, and a prompt sent outside any project, stays as
+// context.
 func (s *Store) CloseTurn(id int64, reply, diff string, gitIns, gitDel int, gitKnown bool, stop time.Time) error {
 	var sts int64
 	if !stop.IsZero() {
 		sts = stop.UnixMilli()
 	}
 	_, err := s.db.Exec(`UPDATE check_turns SET reply=?, diff=?, git_ins=?, git_del=?, git_known=?, stop_ts=?, start='',
-  state=CASE WHEN check_hash<>'' AND rep=0 THEN ? ELSE ? END WHERE id=? AND state=?`,
+  state=CASE WHEN check_hash<>'' AND rep=0 AND project<>'' THEN ? ELSE ? END WHERE id=? AND state=?`,
 		reply, diff, gitIns, gitDel, b2i(gitKnown), sts, TurnQueued, TurnContext, id, TurnOpen)
 	return err
 }

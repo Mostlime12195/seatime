@@ -54,7 +54,9 @@ SEATIME_DEV=1 SEATIME_ADDR=127.0.0.1:8790 SEATIME_DB=/tmp/seatime.db ./bin/seati
     It keeps the text, a salt and the turn around the prompt, and it never drops a prompt. The salted hash of each
     prompt goes at once to `POST /api/v1/prompt-hashes`. The hashes are chained for each device
     (`pkg/promptcheck/chain.go`, table `prompt_chain`), so that a later edit, deletion or change of order can be
-    seen. Devices learn the switch and the account's own setting from the answer to a sync. While both are on, a
+    seen. A prompt sent outside any project counts nowhere, so it has no hash in the chain and is never checked.
+    The server takes every hash that continues a device's chain. It closes at once an entry that it will never
+    check, so one entry cannot hold up the entries after it. Devices learn the switch and the account's own setting from the answer to a sync. While both are on, a
     device sends each finished turn to `POST /api/v1/prompt-check`. With it, the device sends the project's turns
     before it (in any chat) and the project's earlier prompts that passed. It also sends what the hook read in the
     project's folder when the prompt was sent: the project's name, some of its file names and the start of its

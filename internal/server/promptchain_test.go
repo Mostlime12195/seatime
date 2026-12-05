@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -251,6 +252,32 @@ func TestPromptHashesRefusalIsLogged(t *testing.T) {
 	}
 }
 
+// chainedAsBefore puts a prompt sent outside any project into a device's
+// store the way SeaTime up to v0.1.18 did: a finished turn waiting for its
+// check, and a chain entry with an empty project after the device's last.
+// (A device no longer makes that entry, so the test writes it.)
+func chainedAsBefore(t *testing.T, path string, st *clientstore.Store, p checks.Text) {
+	t.Helper()
+	db, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(10000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	seq, link, err := st.ChainHead()
+	if err != nil {
+		t.Fatal(err)
+	}
+	en := promptcheck.ChainEntry{Seq: seq + 1, TS: time.Now().UTC().Truncate(time.Millisecond), Commit: p.Hash}
+	en.Link = promptcheck.ChainLink(link, en)
+	if _, err := db.Exec(`INSERT INTO check_turns(session,project,prompt_ts,check_hash,salt,prompt,diff,state) VALUES('s0','',?,?,?,?,?,?)`,
+		en.TS.UnixMilli(), p.Hash, p.Salt, p.Text, checks.NotSeen, clientstore.TurnQueued); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO prompt_chain(seq,ts,project,commit_hash,rep,link) VALUES(?,?,'',?,0,?)`, en.Seq, en.TS.UnixMilli(), en.Commit, en.Link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The state a device up to v0.1.18 got into, with the real device code. It
 // chained a prompt sent in a session with no project; the server refused
 // every batch that held that entry, so no later hash arrived and no later
@@ -326,13 +353,7 @@ func TestStuckDeviceRecovers(t *testing.T) {
 	}
 	// the prompt with no project, chained as v0.1.18 chained it
 	lost := checks.NewText("PROMPT-CANARY asked in a folder that is no project", false)
-	id, err := st.OpenTurn(clientstore.CheckTurn{Session: "s0", PromptTS: time.Now().UTC(), CheckHash: lost.Hash, Salt: lost.Salt, Prompt: lost.Text}, "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := st.CloseTurn(id, "", checks.NotSeen, 0, 0, false, time.Now()); err != nil {
-		t.Fatal(err)
-	}
+	chainedAsBefore(t, filepath.Join(home, "c.db"), st, lost)
 	time.Sleep(3 * time.Millisecond)
 	// and the work after it
 	c := turn("PROMPT-CANARY show the count in the title too")

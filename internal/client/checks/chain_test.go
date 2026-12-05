@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -174,6 +175,58 @@ func TestChainAcrossRestart(t *testing.T) {
 	// open, and will be context only
 	if q, _ := st.QueuedChecks(); q != 3 {
 		t.Fatalf("queued %d", q)
+	}
+}
+
+// A prompt sent outside any project (the tool gave no folder, or one
+// SeaTime may not read) is kept on the device like any other, but it gets
+// no chain entry and is never sent for a check: no count reads it, and the
+// server takes no entry without a project. The prompts of a project around
+// it are chained and sent as usual.
+func TestPromptOutsideAnyProject(t *testing.T) {
+	f := chainFixture(t, nil)
+	const outside = "PROMPT-CANARY asked in a folder that is no project"
+	a := f.turn(t, 0, "PROMPT-CANARY make the zorblax counter purple")
+	for i, k := range []event.Kind{event.Prompt, event.AgentStop} {
+		e := event.Event{Kind: k, TS: f.t0.Add(10*time.Minute + time.Duration(i)*time.Minute), Harness: "claude-code", SessionID: "nowhere"}
+		if k == event.Prompt {
+			e.Text = outside
+		}
+		if out, err := f.p.EmitEvent(e); err != nil || out.Project != "" {
+			t.Fatalf("emit: project %q, %v", out.Project, err)
+		}
+	}
+	b := f.turn(t, 20*time.Minute, "PROMPT-CANARY and make it bounce when it hits ten")
+
+	// kept, with its text
+	if last, err := f.st.LastTurn("nowhere"); err != nil || last == nil || last.Prompt != outside || last.State != store.TurnContext {
+		t.Fatalf("the turn outside any project: %+v %v", last, err)
+	}
+	// the chain is the two prompts of the project, and nothing the server would refuse
+	es, err := f.st.UnsentChain(10)
+	if err != nil || len(es) != 2 || es[0].Commit != a.CheckHash || es[1].Commit != b.CheckHash {
+		t.Fatalf("chain: %+v %v", es, err)
+	}
+	for _, en := range es {
+		if why := promptcheck.Uncheckable(en); why != "" {
+			t.Fatalf("entry %d: %s", en.Seq, why)
+		}
+	}
+	if err := promptcheck.VerifyChain(0, promptcheck.ChainGenesis, es); err != nil {
+		t.Fatal(err)
+	}
+	// only the project's prompts are sent for a check
+	srv := &fakeServer{}
+	if n, err := checks.Drain(context.Background(), f.st, "dev", srv.send, time.Now(), 20); n != 2 || err != nil {
+		t.Fatalf("sent %d: %v", n, err)
+	}
+	for _, r := range srv.reqs {
+		if strings.Contains(r.Turn.Prompt, "no project") {
+			t.Fatal("the prompt outside any project was sent")
+		}
+	}
+	if q, _ := f.st.QueuedChecks(); q != 0 {
+		t.Fatalf("%d still queued", q)
 	}
 }
 

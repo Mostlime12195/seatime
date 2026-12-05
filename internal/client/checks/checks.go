@@ -76,7 +76,8 @@ func SessionKey(e event.Event) string {
 // prompt's text as hashed (empty when the tool gave none); reply is the
 // AI's last message at a stop; snap is the repository now, or nil when it
 // was not read; info is what the project's folder showed at a prompt
-// (Facts), or nil. A prompt's hash joins the device's prompt chain.
+// (Facts), or nil. A prompt's hash joins the device's prompt chain, unless
+// the prompt was sent outside any project (store.OpenTurn).
 func Track(st *store.Store, e event.Event, p Text, reply string, snap *promptcheck.Snapshot, info *promptcheck.Project, now time.Time) error {
 	switch e.Kind {
 	case event.Prompt, event.AgentStop, event.SessionEnd:
