@@ -59,6 +59,14 @@ const (
 type Reply struct {
 	Result  string `json:"result"`            // Sent, Updated, ... below
 	Version string `json:"version,omitempty"` // Updated: the new version
+	// Hooked: how many AI tools were set up for the first time, set up
+	// again, already fine, or could not be set up; Codex: it was one of
+	// the first two and needs the person's approval.
+	Added   int  `json:"added,omitempty"`
+	Fixed   int  `json:"fixed,omitempty"`
+	Already int  `json:"already,omitempty"`
+	Failed  int  `json:"failed,omitempty"`
+	Codex   bool `json:"codex,omitempty"`
 }
 
 const (
@@ -68,6 +76,7 @@ const (
 	Updated   = "updated" // installed; the daemon is starting again on it
 	Current   = "current" // already the newest release
 	Stayed    = "stayed"  // the new release did not work here
+	Hooked    = "hooked"  // the AI tools were looked at; the counts say what happened
 	Asked     = "asked"   // the system is asking the person; the settings page is open
 )
 
@@ -81,6 +90,7 @@ type View struct {
 	Open      bool // "Open SeaTime" can be clicked
 	Send      bool // "Send now" can be clicked
 	Update    bool // "Check for updates"
+	Setup     bool // "Set up AI tools again"
 	Apps      bool // "Show typing in AI apps…"
 	Version   string
 }
@@ -116,6 +126,7 @@ func Menu(st *Status, own string) View {
 	v.Open = st.Site != ""
 	v.Send = st.Account != "" && st.Problem != ProblemSignedOut
 	v.Update = st.Updates
+	v.Setup = true
 	v.Apps = st.AppsAsk
 	return v
 }
@@ -143,10 +154,41 @@ func Flash(r Reply, ok bool, own string) string {
 		return "Up to date"
 	case Stayed:
 		return "Stayed on " + own
+	case Hooked:
+		return setupFlash(r)
 	case Asked:
 		return "Switch on “seatime” in the list"
 	}
 	return "Did not work"
+}
+
+// tools is "1 AI tool" or "3 AI tools".
+func tools(n int) string {
+	if n == 1 {
+		return "1 AI tool"
+	}
+	return fmt.Sprintf("%d AI tools", n)
+}
+
+// setupFlash says what setting up the AI tools again did.
+func setupFlash(r Reply) string {
+	var s string
+	switch n := r.Added + r.Fixed; {
+	case n > 0 && r.Failed > 0:
+		s = fmt.Sprintf("Added to %s, %d did not work", tools(n), r.Failed)
+	case n > 0:
+		s = "Added to " + tools(n)
+	case r.Failed > 0:
+		s = "Could not set up " + tools(r.Failed)
+	case r.Already > 0:
+		return "Already set up"
+	default:
+		return "No AI tool found"
+	}
+	if r.Codex {
+		s += ". Approve it in Codex with /hooks"
+	}
+	return s
 }
 
 // Dur is a duration as the website writes it: "0m", "<1m", "12m", "2h 05m".

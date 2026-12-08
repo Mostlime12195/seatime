@@ -80,10 +80,10 @@ type ui struct {
 	o Options
 	c client
 
-	today, unchecked, now, problem *row
-	signIn, open, send, update     *row
-	apps                           *row
-	version, hide                  *row
+	today, unchecked, now, problem    *row
+	signIn, open, send, update, setup *row
+	apps                              *row
+	version, hide                     *row
 
 	st        *Status
 	first     string // the daemon's version when the icon first heard from it
@@ -138,6 +138,7 @@ func (u *ui) build() {
 	u.signIn = newRow("Sign in")
 	systray.AddSeparator()
 	u.open, u.send, u.update = newRow("Open SeaTime"), newRow("Send now"), newRow("Check for updates")
+	u.setup = newRow("Set up AI tools again")
 	u.apps = newRow(appsTitle)
 	u.apps.set("", false)
 	systray.AddSeparator()
@@ -220,6 +221,8 @@ func (u *ui) loop() {
 			click(u.send, "Sending…", "send")
 		case <-u.update.it.ClickedCh:
 			click(u.update, "Checking…", "update")
+		case <-u.setup.it.ClickedCh:
+			click(u.setup, "Setting up…", "setup")
 		case <-u.apps.it.ClickedCh:
 			go func() { goOn <- explainApps() }() // SeaTime's own words first; the menu stays alive meanwhile
 		case ok := <-goOn:
@@ -296,6 +299,7 @@ func (u *ui) show(v View) {
 	u.open.set("Open SeaTime", v.Open)
 	u.held(u.send, "Send now", v.Send)
 	u.held(u.update, when(v.Update, "Check for updates"), true)
+	u.held(u.setup, when(v.Setup, "Set up AI tools again"), true)
 	u.held(u.apps, when(v.Apps, appsTitle), true)
 	u.version.set(v.Version, false)
 }

@@ -232,6 +232,37 @@ func (d *Daemon) SendNow(ctx context.Context) string {
 	return tray.Failed
 }
 
+// handleTraySetup is "Set up AI tools again": one detection pass now.
+func (d *Daemon) handleTraySetup(w http.ResponseWriter, r *http.Request) {
+	if !trayRequest(w, r, http.MethodPost) {
+		return
+	}
+	trayAnswer(w, d.SetupNow())
+}
+
+// SetupNow runs one detection-and-setup pass at once, as the automatic one
+// does, but even when that is switched off. A tool the person removed on
+// purpose stays removed.
+func (d *Daemon) SetupNow() tray.Reply {
+	rep := tray.Reply{Result: tray.Hooked}
+	for _, r := range d.hookPass(true) {
+		switch r.Status {
+		case "installed":
+			rep.Added++
+		case "repaired":
+			rep.Fixed++
+		case "ok":
+			rep.Already++
+		case "failed":
+			rep.Failed++
+		}
+		if r.Name == "codex" && (r.Status == "installed" || r.Status == "repaired") {
+			rep.Codex = true
+		}
+	}
+	return rep
+}
+
 // handleTrayUpdate is "Check for updates": what `seatime update` does.
 func (d *Daemon) handleTrayUpdate(w http.ResponseWriter, r *http.Request) {
 	if !trayRequest(w, r, http.MethodPost) {

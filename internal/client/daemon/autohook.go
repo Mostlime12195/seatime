@@ -30,7 +30,14 @@ func (d *Daemon) hookLoop(ctx context.Context) {
 
 // AutoHookOnce is one detection pass (exported for tests). It re-reads the
 // config so opt-outs written by `seatime uninstall --harness` take effect at once.
-func (d *Daemon) AutoHookOnce() []setup.HookResult {
+func (d *Daemon) AutoHookOnce() []setup.HookResult { return d.hookPass(false) }
+
+// hookPass is one pass. force runs it even when the automatic pass is
+// switched off (the person asked from the menu bar icon); a tool the person
+// removed on purpose is left alone either way.
+func (d *Daemon) hookPass(force bool) []setup.HookResult {
+	d.passMu.Lock()
+	defer d.passMu.Unlock()
 	defer func() {
 		if r := recover(); r != nil {
 			logx.Printf("auto-hook: panic: %v", r)
@@ -41,7 +48,7 @@ func (d *Daemon) AutoHookOnce() []setup.HookResult {
 	if bin == "" {
 		bin = setup.HookBinary()
 	}
-	if !cfg.AutoHookEnabled() {
+	if !force && !cfg.AutoHookEnabled() {
 		res, _ := setup.SyncHooks(d.Adapters, bin, &cfg, nil, true) // only to report (health)
 		d.keepHookResults(res)
 		return nil

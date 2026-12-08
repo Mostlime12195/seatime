@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"seatime/internal/adapters"
 	"seatime/internal/client/canary"
 	"seatime/internal/client/config"
 	"seatime/internal/client/localauth"
@@ -96,7 +97,7 @@ func TestTrayEndpointsNeedTheSecret(t *testing.T) {
 	d, _ := trayEnv(t)
 	h := d.handler(config.Config{})
 	secret, _ := localauth.Secret()
-	for _, path := range []string{"/seatime/tray", "/seatime/tray/send", "/seatime/tray/update"} {
+	for _, path := range []string{"/seatime/tray", "/seatime/tray/send", "/seatime/tray/update", "/seatime/tray/setup"} {
 		method := "POST"
 		if path == "/seatime/tray" {
 			method = "GET"
@@ -298,5 +299,46 @@ func TestTrayUpdateNow(t *testing.T) {
 	d.Update.Version = "v1.3.0"
 	if got := d.UpdateNow(context.Background()); got.Result != tray.Current {
 		t.Fatalf("already newest: %+v", got)
+	}
+}
+
+// "Set up AI tools again" runs a pass even with the automatic one switched
+// off, leaves a tool the person removed alone, and counts what it did.
+func TestTraySetup(t *testing.T) {
+	d, _ := trayEnv(t)
+	a := &fakeAd{name: "a", detected: true}
+	b := &fakeAd{name: "b", detected: true}
+	c := &fakeAd{name: "codex", detected: true}
+	gone := &fakeAd{name: "gone", detected: true}
+	absent := &fakeAd{name: "absent"}
+	d.Adapters, d.HookBin = []adapters.Adapter{a, b, c, gone, absent}, "/g"
+	off := false
+	cfg := config.Load()
+	cfg.AutoHook = &off
+	cfg.SetOptOut("gone", true)
+	cfg.SetHooked("b", true)
+	b.installed = false // a tool update wiped it
+	a.installed = true
+	config.Save(cfg)
+
+	secret, _ := localauth.Secret()
+	w := do(d.handler(config.Config{}), req{method: "POST", path: "/seatime/tray/setup", auth: "Bearer " + secret})
+	var rep tray.Reply
+	json.Unmarshal(w.Body.Bytes(), &rep)
+	want := tray.Reply{Result: tray.Hooked, Added: 1, Fixed: 1, Already: 1, Codex: true}
+	if rep != want {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if !b.installed || !c.installed || gone.installed || absent.installed {
+		t.Fatal("wrong tools set up")
+	}
+	// the automatic pass stays off
+	b.installed = false
+	d.AutoHookOnce()
+	if b.installed {
+		t.Fatal("the click switched the automatic pass on")
+	}
+	if got := d.SetupNow(); got.Fixed != 1 {
+		t.Fatalf("%+v", got)
 	}
 }

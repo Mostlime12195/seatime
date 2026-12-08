@@ -28,7 +28,7 @@ func TestMenu(t *testing.T) {
 	st := &Status{Version: "v1.2.3", Account: "ada", Site: "https://s/@ada", Now: "app", Updates: true,
 		Today: &Totals{Seconds: 8100, UncheckedSeconds: 720, UncheckedPrompts: 3}}
 	v = Menu(st, "v1.2.3")
-	want := View{Today: "Today: 2h 15m", Unchecked: "Unchecked: 12m + 3 prompts", Now: "Now: app", Open: true, Send: true, Update: true, Version: "SeaTime v1.2.3"}
+	want := View{Today: "Today: 2h 15m", Unchecked: "Unchecked: 12m + 3 prompts", Now: "Now: app", Open: true, Send: true, Update: true, Setup: true, Version: "SeaTime v1.2.3"}
 	if v != want {
 		t.Errorf("working:\n got %+v\nwant %+v", v, want)
 	}
@@ -112,6 +112,13 @@ func TestFlash(t *testing.T) {
 		{Reply{Result: Updated, Version: "v1.2.4"}, true, "Updated to v1.2.4"},
 		{Reply{Result: Current}, true, "Up to date"},
 		{Reply{Result: Stayed}, true, "Stayed on v1.2.3"},
+		{Reply{Result: Hooked}, true, "No AI tool found"},
+		{Reply{Result: Hooked, Already: 2}, true, "Already set up"},
+		{Reply{Result: Hooked, Added: 1}, true, "Added to 1 AI tool"},
+		{Reply{Result: Hooked, Added: 1, Fixed: 1}, true, "Added to 2 AI tools"},
+		{Reply{Result: Hooked, Fixed: 1, Codex: true}, true, "Added to 1 AI tool. Approve it in Codex with /hooks"},
+		{Reply{Result: Hooked, Failed: 2}, true, "Could not set up 2 AI tools"},
+		{Reply{Result: Hooked, Added: 1, Failed: 1}, true, "Added to 1 AI tool, 1 did not work"},
 	}
 	for _, c := range cases {
 		if got := Flash(c.r, c.ok, "v1.2.3"); got != c.want {
