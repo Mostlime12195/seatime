@@ -46,7 +46,7 @@ SeaTime looks for new AI tools every 10 minutes and adds its hooks to them. If a
 
 The Settings page on the website lists your computers. For each one, it shows when it last synced, its SeaTime version, the AI tools that it found, and any problem. If a computer is signed out, SeaTime opens the sign-in page in your browser. The Settings page also shows a button to approve that computer.
 
-A project that is not a public repo shows with a code instead of a name until you name it. You can name it on the Settings page.
+A project that is not a public repo shows under the name of its folder until you give it another name. You can rename or hide it on the Settings page.
 
 ## Settings
 
@@ -54,15 +54,22 @@ These are on the Settings page. Each computer applies them within a minute or tw
 
 - **Also send editor time to Hackatime.** On at first. See Privacy.
 - **Update SeaTime automatically.** On at first. SeaTime installs only releases that are signed with the SeaTime release key. If a new version does not work on your computer, SeaTime goes back to the previous version.
+- **Check my prompts with AI.** On at first. See Privacy.
 - **Delete prompt text on all my computers.** See Privacy.
 - **Remove SeaTime from this computer.** This takes SeaTime's hooks out of your AI tools, gives your editor plugin its old settings back, and stops SeaTime on that computer. You can also delete SeaTime's data there.
 - **Delete my SeaTime account.** This deletes your projects, hours, computers and prompt checks from SeaTime, and the applications that you made or allowed. Your computers then remove SeaTime by themselves. Your Hack Club account stays as it is.
 
 ## Privacy
 
-Your prompts and shell commands stay on your computer, and so do file paths. A sync sends your totals for each minute and a hash of the log on your computer. A project is a folder, and it stays the same project when you add a git remote to it or the repo moves. A project that is not a public repo goes by the name of its folder: SeaTime sends that name, never the path to the folder. You can rename or hide a project on the Settings page. Each computer also sends records so that the server can check your hours. In those records, prompts, commands, folders and paths are only keyed hashes, and nobody can read them back. The one exception is the files that you edit inside the git repo of the project. They are sent with their path inside the repo, the same way that your editor plugin already sends them to Hackatime. [pkg/api/WIRE.md](pkg/api/WIRE.md) lists every field that is sent.
+Three things leave your computer in a form that a person can read:
 
-SeaTime keeps the text of your prompts on your computer for the prompt check ([docs/RULE.md](docs/RULE.md)). While the check is on, an AI model reads each new prompt with the chat and the code change around it, and with the project's name, some of its file names and the start of its README. The server passes these on for the check and stores none of them. You can delete the prompt text from the Settings page. The hashes stay, so your hours and the records that the server checks do not change. A prompt that you send again also still counts as a repeat. A prompt without its text cannot be checked. So if a prompt is still waiting for the check, or if the server asks for it later, its time does not count.
+- **The names of your projects.** A project is a folder, and it stays the same project when you add a git remote to it or the repo moves. A project that is not a public repo goes by the name of its folder: SeaTime sends that name, never the path to the folder. You can rename or hide a project on the Settings page.
+- **The files that you edit by hand inside a project's git repo.** They are sent with their path inside the repo, the same way that your editor plugin already sends them to Hackatime.
+- **Your prompts, while the prompt check is on.** They are sent so that an AI model can read them, and they are not stored. The paragraph after this list says what goes with them.
+
+Nothing else does. Shell commands, the paths to your folders and files outside the repo are never sent as they are. A sync sends your totals for each minute and a hash of the log on your computer. Each computer also sends records so that the server can check your hours. In those records, prompts, commands, folders and paths are keyed hashes that nobody can read back; only the edited files above go with their path. [pkg/api/WIRE.md](pkg/api/WIRE.md) lists every field that is sent.
+
+SeaTime keeps the text of your prompts on your computer. While the prompt check ([docs/RULE.md](docs/RULE.md)) is on, your computer sends each new prompt to the server, with the chat and the code change around it, and with the project's name, some of its file names and the start of its README. The server passes these to an AI model for the check and stores none of them. The Settings page shows whether the check is on, and you can turn it off for yourself there. Prompts that you send while it is off stay on your computer until an application that you connected reads the project. Then they are sent for the check. You can delete the prompt text from the Settings page. The hashes stay, so your hours and the records that the server checks do not change. A prompt that you send again also still counts as a repeat. A prompt without its text cannot be checked. So if a prompt is still waiting for the check, or if the server asks for it later, its time does not count.
 
 SeaTime also notes how much you type into an AI tool: how many keys, deletes and pasted characters in a terminal, and on macOS, if you allow it, how long the text in an AI app's message box is. It records these numbers and never which keys you pressed or what you wrote. They show a reviewer that a prompt was typed. They do not change your hours. macOS asks for the Accessibility permission before SeaTime may look at an app; the menu bar icon offers it, and SeaTime works the same if you say no.
 
