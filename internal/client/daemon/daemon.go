@@ -91,7 +91,8 @@ type Daemon struct {
 
 	restart chan struct{}
 	hookMu  sync.Mutex
-	passMu  sync.Mutex // one detection pass at a time: the loop's or the icon's
+	running func(names ...string) bool // tests: which programs run (nil: look)
+	passMu  sync.Mutex                 // one detection pass at a time: the loop's or the icon's
 	hookRes []setup.HookResult
 	// syncMu lets one sync run at a time: the loop's or "Send now"'s.
 	syncMu     sync.Mutex
@@ -153,6 +154,7 @@ func (d *Daemon) handler(cfg config.Config) http.Handler {
 	mux.HandleFunc("/seatime/tray/send", d.handleTraySend)
 	mux.HandleFunc("/seatime/tray/update", d.handleTrayUpdate)
 	mux.HandleFunc("/seatime/tray/setup", d.handleTraySetup)
+	mux.HandleFunc("/seatime/tray/noticed/", d.handleTrayNoticed)
 	mux.HandleFunc("/seatime/tray/apps", d.handleTrayApps)
 	mux.HandleFunc("/seatime/textbox/test", d.handleBoxTest)
 	waka := wakaproxy.New(d.Pipeline, cfg.ForwardURL)

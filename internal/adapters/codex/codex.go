@@ -234,3 +234,30 @@ func handleTool(p map[string]any, base event.Event, sink common.Sink) error {
 	}
 	return nil
 }
+
+// TrustMissing reports that Codex has not been told to trust the hooks
+// SeaTime wrote: ~/.codex/config.toml (the user's own file; it is only read)
+// has no [hooks.state."<hooks.json>:<event>:..."] table with a trusted_hash
+// for the prompt hook. Codex keeps the person's approval there (docs:
+// https://learn.chatgpt.com/docs/hooks; source: codex-rs/hooks, hook_config).
+// No entry means untrusted, so true is certain. false only means an
+// approval was once recorded: a hook changed since then is not noticed here.
+func TrustMissing() bool {
+	b, err := os.ReadFile(codexDir() + "/config.toml")
+	if err != nil {
+		return true
+	}
+	trusted, inState := false, false
+	for _, l := range strings.Split(string(b), "\n") {
+		l = strings.TrimSpace(l)
+		if strings.HasPrefix(l, "[") {
+			k := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(l))
+			inState = strings.Contains(k, "hooks.state") && strings.Contains(k, "hooks.json:") && strings.Contains(k, "userpromptsubmit")
+			continue
+		}
+		if inState && strings.HasPrefix(l, "trusted_hash") {
+			trusted = true
+		}
+	}
+	return !trusted
+}

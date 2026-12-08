@@ -75,6 +75,13 @@ func (d *Daemon) TrayStatus(ctx context.Context) tray.Status {
 		st.Today = d.totals(ctx, auth, cfg, st.Now != "")
 	}
 	st.AppsAsk = d.boxState() == textbox.StateAsk
+	if st.Problem != tray.ProblemSignedOut && st.Problem != tray.ProblemServer {
+		var waiting *tray.Notice
+		st.Notice, waiting = d.noticeFor(cfg, now)
+		if waiting != nil && st.Problem != tray.ProblemSilent {
+			st.Problem, st.Tool = tray.ProblemSilent, waiting.Tool // the menu keeps the step
+		}
+	}
 	return st
 }
 

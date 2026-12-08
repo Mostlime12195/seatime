@@ -236,3 +236,8 @@ func typedPrompt(raw json.RawMessage) (string, bool) {
 	s = strings.TrimSpace(strings.Join(parts, "\n"))
 	return s, s != ""
 }
+
+// LastHook is the newest hook event of harness since a time (zero: none).
+func LastHook(st *store.Store, harness string, since time.Time) (time.Time, error) {
+	return lastHook(st, harness, since)
+}

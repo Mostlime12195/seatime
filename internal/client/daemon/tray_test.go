@@ -342,3 +342,75 @@ func TestTraySetup(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 }
+
+// A tool that needs a step is announced once, and again only after it has
+// been fine in between. A tool the person removed is never announced.
+func TestTrayNotice(t *testing.T) {
+	d, _ := trayEnv(t)
+	cx := &fakeAd{name: "codex", detected: true, installed: true}
+	d.Adapters, d.HookBin = []adapters.Adapter{cx}, "/g"
+	open := false
+	d.running = func(names ...string) bool { return open && len(names) == 1 && names[0] == "codex" }
+	ctx := context.Background()
+	notice := func() *tray.Notice { st := d.TrayStatus(ctx); return st.Notice }
+
+	if notice() != nil {
+		t.Fatal("Codex is not open")
+	}
+	open = true
+	n := notice()
+	if n == nil || n.Key != "codex" || n.Tool != "Codex" {
+		t.Fatalf("Codex is open and not approved: %+v", n)
+	}
+	if st := d.TrayStatus(ctx); st.Problem != tray.ProblemSilent || st.Tool != "Codex" {
+		t.Fatalf("the menu keeps the step: %+v", st)
+	}
+	// the icon says it showed it
+	secret, _ := localauth.Secret()
+	w := do(d.handler(config.Config{}), req{method: "POST", path: "/seatime/tray/noticed/codex", auth: "Bearer " + secret})
+	if w.Code != 200 {
+		t.Fatalf("noticed: %d", w.Code)
+	}
+	if notice() != nil {
+		t.Fatal("announced twice")
+	}
+	if st := d.TrayStatus(ctx); st.Problem != tray.ProblemSilent {
+		t.Fatal("the menu line went away with the pop-up")
+	}
+	if w = do(d.handler(config.Config{}), req{method: "POST", path: "/seatime/tray/noticed/nothing", auth: "Bearer " + secret}); w.Code != 404 {
+		t.Fatalf("unknown tool: %d", w.Code)
+	}
+
+	// approved (Codex heard from): forgotten
+	home := os.Getenv("SEATIME_FAKE_HOME")
+	os.MkdirAll(home+"/.codex", 0o755)
+	os.WriteFile(home+"/.codex/config.toml", []byte("[hooks.state.\"/x/hooks.json:user_prompt_submit:0:0\"]\ntrusted_hash = \"sha256:a\"\n"), 0o644)
+	if notice() != nil || d.metaSet(metaNoticeShown+"codex") {
+		t.Fatal("approved, still announced or remembered")
+	}
+	// a changed hook goes silent while in use: announced again
+	os.Remove(home + "/.codex/config.toml")
+	b, _ := json.Marshal([]canary.Silent{{Harness: "codex", Label: "Codex"}})
+	d.Store.SetMeta(MetaSilent, string(b))
+	open = false
+	if notice() == nil {
+		t.Fatal("silent Codex is not announced")
+	}
+	d.Store.SetMeta(MetaSilent, "")
+
+	// removed on purpose, or not set up by SeaTime: nothing
+	cfg := config.Load()
+	cfg.SetOptOut("codex", true)
+	config.Save(cfg)
+	open = true
+	d.Store.SetMeta(metaNoticeShown+"codex", "")
+	if n := notice(); n != nil {
+		t.Fatalf("opted out: %+v", n)
+	}
+	cfg.SetOptOut("codex", false)
+	config.Save(cfg)
+	cx.installed = false
+	if n := notice(); n != nil {
+		t.Fatalf("not set up: %+v", n)
+	}
+}

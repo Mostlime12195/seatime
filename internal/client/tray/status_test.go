@@ -162,3 +162,19 @@ func TestOneIcon(t *testing.T) {
 		t.Error("hidden is not forgotten")
 	}
 }
+
+// The pop-up is plain words and the step, with no command of SeaTime's.
+func TestNoticeSteps(t *testing.T) {
+	s := Notice{Key: "codex", Tool: "Codex"}.Steps()
+	for _, want := range []string{"In Codex, type /hooks", "Approve SeaTime", "only do this once"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in %q", want, s)
+		}
+	}
+	if strings.Contains(s, "seatime ") || strings.Contains(strings.ToLower(s), "harness") {
+		t.Error(s)
+	}
+	if got := (Notice{Key: "x", Tool: "Foo"}).Steps(); !strings.Contains(got, "Foo needs one step") {
+		t.Error(got)
+	}
+}

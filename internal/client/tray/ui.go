@@ -92,7 +92,8 @@ type ui struct {
 	downSince time.Time       // since when the daemon has not answered
 	hold      map[*row]string // a row's text while its click is being carried out or answered
 	quit      bool
-	restart   bool // quit to start again on a new version
+	restart   bool            // quit to start again on a new version
+	noticed   map[string]bool // tools whose pop-up this icon has put up
 }
 
 // Run shows the icon until it is hidden, turned off or replaced by a new
@@ -101,7 +102,7 @@ func Run(o Options) error {
 	if !sessionOK() {
 		return ErrUnsupported
 	}
-	u := &ui{o: o, c: client{o.Port}, hold: map[*row]string{}}
+	u := &ui{o: o, c: client{o.Port}, hold: map[*row]string{}, noticed: map[string]bool{}}
 	if o.Check {
 		systray.Run(u.check, nil)
 		fmt.Println("tray ok")
@@ -253,6 +254,16 @@ func (u *ui) refresh() {
 		}
 	}
 	u.show(u.view())
+	if st := u.st; st != nil && st.Notice != nil && !u.noticed[st.Notice.Key] {
+		// once per tool: the daemon is told when it was shown and stops offering it
+		n := *st.Notice
+		u.noticed[n.Key] = true
+		go func() {
+			if showNotice(n) {
+				u.c.act("noticed/" + n.Key)
+			}
+		}()
+	}
 }
 
 // view is the menu for the last status. While the daemon has not answered

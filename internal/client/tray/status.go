@@ -39,6 +39,9 @@ type Status struct {
 	// not been told yet to let SeaTime read its message box (macOS's
 	// Accessibility permission). The menu then offers to set it up.
 	AppsAsk bool `json:"apps_ask,omitempty"`
+	// Notice: an AI tool waits for one step from the person and has not
+	// been announced yet; the icon shows the steps once and says so.
+	Notice *Notice `json:"notice,omitempty"`
 }
 
 // Totals are the account's numbers as the website shows them.

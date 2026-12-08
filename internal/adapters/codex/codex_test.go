@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"os"
 	"reflect"
 	"testing"
 
@@ -38,4 +39,28 @@ func TestGolden(t *testing.T) {
 func TestInstallRoundTrip(t *testing.T) {
 	common.HookRoundTrip(t, New(), ".codex/hooks.json", `{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"say done"}]}]},"x":1}`)
 	common.HookRoundTrip(t, New(), ".codex/hooks.json", "")
+}
+
+// Codex keeps the person's approval of a hook in config.toml; no entry for
+// the prompt hook (or no file) means it was not approved.
+func TestTrustMissing(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("SEATIME_FAKE_HOME", home)
+	cfg := home + "/.codex/config.toml"
+	os.MkdirAll(home+"/.codex", 0o755)
+	if !TrustMissing() {
+		t.Fatal("no config file: not approved")
+	}
+	os.WriteFile(cfg, []byte("model = \"x\"\n[hooks.state.\"/h/.codex/hooks.json:session_start:0:0\"]\ntrusted_hash = \"sha256:aa\"\n"), 0o644)
+	if !TrustMissing() {
+		t.Fatal("only another hook approved")
+	}
+	os.WriteFile(cfg, []byte("[hooks.state.\"/h/.codex/hooks.json:user_prompt_submit:0:0\"]\nenabled = true\n"), 0o644)
+	if !TrustMissing() {
+		t.Fatal("an entry with no hash is not an approval")
+	}
+	os.WriteFile(cfg, []byte("[hooks.state.\"/h/.codex/hooks.json:user_prompt_submit:0:0\"]\ntrusted_hash = \"sha256:aa\"\n\n[other]\nx = 1\n"), 0o644)
+	if TrustMissing() {
+		t.Fatal("approved, but reported missing")
+	}
 }
