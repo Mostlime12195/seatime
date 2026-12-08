@@ -4,7 +4,7 @@ Every field SeaTime can send to the server, with what it means. A test (`pkg/api
 
 Never sent, in any message: folder paths, shell commands, window titles, keystrokes, screenshots, absolute file paths, and the path of any file outside the project's git repo. Prompt text is never sent by a sync or with your records. `inspect_test.go`, `segment_test.go` and `records_test.go` plant each of them in a log and fail if any appears in what would be sent.
 
-Three things are sent as they are:
+The list below has every name that is sent as it is, such as your computer's name, the AI tools and models, commit ids and a public repo's URL. From the work itself, three things are sent as they are:
 
 - A project's folder name, as the project's name in a sync (`sync.projects[].name`): the name of the folder, never the path to it. A record does not name the folder.
 - The files you edited inside the project's git repo, by their path in the repo (`src/app.go`), next to the editor heartbeats in the records. Your editor plugin already sends those paths, in full, to Hackatime.
