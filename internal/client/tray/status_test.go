@@ -60,6 +60,11 @@ func TestMenu(t *testing.T) {
 		}
 	}
 
+	// Codex silent: say what to do; any other tool keeps the plain line
+	if v = Menu(&Status{Account: "ada", Problem: ProblemSilent, Tool: "Codex"}, "v1"); v.Problem != "Open Codex, type /hooks, approve SeaTime" {
+		t.Errorf("codex silent: %+v", v)
+	}
+
 	// a development build does not offer to update
 	if v = Menu(&Status{Account: "ada"}, "dev"); v.Update {
 		t.Error("a development build offers an update")
@@ -116,7 +121,7 @@ func TestFlash(t *testing.T) {
 		{Reply{Result: Hooked, Already: 2}, true, "Already set up"},
 		{Reply{Result: Hooked, Added: 1}, true, "Added to 1 AI tool"},
 		{Reply{Result: Hooked, Added: 1, Fixed: 1}, true, "Added to 2 AI tools"},
-		{Reply{Result: Hooked, Fixed: 1, Codex: true}, true, "Added to 1 AI tool. Approve it in Codex with /hooks"},
+		{Reply{Result: Hooked, Fixed: 1, Codex: true}, true, "Added to 1 AI tool. In Codex, type /hooks and approve SeaTime"},
 		{Reply{Result: Hooked, Failed: 2}, true, "Could not set up 2 AI tools"},
 		{Reply{Result: Hooked, Added: 1, Failed: 1}, true, "Added to 1 AI tool, 1 did not work"},
 	}

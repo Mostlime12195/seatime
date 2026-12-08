@@ -120,6 +120,9 @@ func Menu(st *Status, own string) View {
 		v.Problem = "Can't reach the server"
 	case ProblemSilent:
 		v.Problem = "Not hearing from " + clip(st.Tool, 30)
+		if st.Tool == "Codex" { // Codex runs new hooks only after the person approves them
+			v.Problem = codexApprove
+		}
 	case ProblemNoTools:
 		v.Problem = "No AI tool or editor connected"
 	}
@@ -162,6 +165,9 @@ func Flash(r Reply, ok bool, own string) string {
 	return "Did not work"
 }
 
+// codexApprove is what Codex needs from the person; /hooks is typed in Codex.
+const codexApprove = "Open Codex, type /hooks, approve SeaTime"
+
 // tools is "1 AI tool" or "3 AI tools".
 func tools(n int) string {
 	if n == 1 {
@@ -186,7 +192,7 @@ func setupFlash(r Reply) string {
 		return "No AI tool found"
 	}
 	if r.Codex {
-		s += ". Approve it in Codex with /hooks"
+		s += ". In Codex, type /hooks and approve SeaTime"
 	}
 	return s
 }
